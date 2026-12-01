@@ -14,8 +14,8 @@ public static class Input
 
     /// <summary>
     /// Büyük/küçük harf farkı gözetmeden, Türkçe kurallarıyla karşılaştırır ("ÇAY" = "çay", "IŞIK" = "ışık").
-    /// SQLite'ın lower() fonksiyonu sadece İngilizce harfleri küçültür; bu yüzden isim çakışmalarını
-    /// veritabanında değil burada kontrol ediyoruz.
+    /// Veritabanının lower() fonksiyonu Türkçe I/İ kuralını bilmez ("IŞIK" → "işik" olabilir); bu yüzden isim
+    /// çakışmalarını veritabanında değil burada kontrol ediyoruz.
     /// </summary>
     public static bool SameText(string a, string b) =>
         Turkish.Compare(a.Trim(), b.Trim(), System.Globalization.CompareOptions.IgnoreCase) == 0;

@@ -16,7 +16,7 @@ public sealed record ShopSettingsDto(string ShopName, decimal DefaultVatRate);
 /// Cash sadece <see cref="CashFrom"/> tarihinden sonraki kayıtları içerir; daha eski bir dönem açılınca
 /// arayüz "?cashFrom=" ile pencereyi genişletir. Böylece yıllar geçtikçe yanıt büyümez.
 /// </summary>
-public sealed record BootstrapDto(MeDto Me, ShopSettingsDto Settings, IEnumerable<ProductDto> Products, IEnumerable<SupplierDto> Suppliers,
+public sealed record BootstrapDto(MeDto Me, ShopDto Shop, ShopSettingsDto Settings, IEnumerable<ProductDto> Products, IEnumerable<SupplierDto> Suppliers,
     List<CalendarEvent> Events, List<CashDto>? Cash, DateOnly CashFrom, List<DebtDto>? Debts);
 
 /// <param name="Key">Aynı bildirimi iki kez göstermemek için tarayıcı bu anahtarı hatırlar.</param>
@@ -35,13 +35,15 @@ public sealed class DashboardService(AppDb db, CalendarService calendar, CashSer
         var from = cashFrom is { } f && f < defaultFrom ? f : defaultFrom;
         var me = await db.Users.AsNoTracking().Where(u => u.Id == actor.Id).Select(u => MeDto.From(u)).FirstAsync();
         var settings = await db.ReadSettingsAsync();
+        var shop = await db.CurrentShopAsync();
         var products = await db.Products.AsNoTracking().Where(p => !p.IsArchived).OrderBy(p => p.Name).ToListAsync();
         var suppliers = await db.Suppliers.AsNoTracking().Where(s => !s.IsArchived).OrderBy(s => s.Name).ToListAsync();
 
         return new BootstrapDto(
             me,
+            ShopDto.From(shop),
             new ShopSettingsDto(
-                settings.GetValueOrDefault(Setting.ShopName, "Dükkanım"),
+                shop.Name,
                 decimal.TryParse(settings.GetValueOrDefault(Setting.DefaultVatRate), NumberStyles.Number, CultureInfo.InvariantCulture, out var vat) ? vat : 20),
             products.Select(p => ProductDto.From(p, showCost: actor.IsOwner)),
             suppliers.Select(SupplierDto.From),

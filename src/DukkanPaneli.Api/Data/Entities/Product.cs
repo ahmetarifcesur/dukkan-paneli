@@ -1,7 +1,10 @@
+using System.Text.Json.Serialization;
+
 namespace DukkanPaneli.Api.Data;
 
-public class Product
+public class Product : IShopOwned
 {
+    [JsonIgnore] public int ShopId { get; set; }
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public string Category { get; set; } = "";

@@ -20,12 +20,12 @@ public static class ExcelExporter
             moneyColumns: [5, 6]);
 
         AddTable(wb, "Satışlar", ["Fiş No", "Tarih", "Ödeme", "Müşteri", "Ara toplam", "İndirim", "Toplam", "KDV", "Maliyet", "Durum", "Kasiyer"],
-            d.Sales.Select(s => Row(Format.SaleNo(s.Id), Day(s.Date), Format.Label(s.PaymentType), s.Customer,
+            d.Sales.Select(s => Row(Format.SaleNo(s.Number), Day(s.Date), Format.Label(s.PaymentType), s.Customer,
                 s.Gross, s.Discount, s.Total, s.VatTotal, s.CostTotal, s.IsCancelled ? "İptal" : "", s.CreatedBy)),
             moneyColumns: [5, 6, 7, 8, 9]);
 
         AddTable(wb, "Satış kalemleri", ["Fiş No", "Tarih", "Ürün", "Miktar", "Birim", "Birim fiyat", "Tutar", "KDV %", "Durum"],
-            d.Sales.SelectMany(s => s.Lines.Select(l => Row(Format.SaleNo(s.Id), Day(s.Date), l.ProductName, l.Quantity, l.Unit,
+            d.Sales.SelectMany(s => s.Lines.Select(l => Row(Format.SaleNo(s.Number), Day(s.Date), l.ProductName, l.Quantity, l.Unit,
                 l.UnitPrice, l.LineTotal, l.VatRate, s.IsCancelled ? "İptal" : ""))),
             moneyColumns: [6, 7]);
 

@@ -14,8 +14,8 @@ public static class Format
     /// <summary>2.500 → "2,5"</summary>
     public static string Qty(decimal v) => v.ToString("#,##0.###", Turkish);
 
-    /// <summary>Fiş numarası: 42 → "F-000042"</summary>
-    public static string SaleNo(int id) => $"F-{id:D6}";
+    /// <summary>Fiş numarası (<see cref="Data.Sale.Number"/>): 42 → "F-000042"</summary>
+    public static string SaleNo(int number) => $"F-{number:D6}";
 
     public static string Label(MovementType t) => t switch
     {

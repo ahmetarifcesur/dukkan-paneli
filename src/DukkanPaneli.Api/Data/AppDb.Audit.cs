@@ -10,8 +10,9 @@ namespace DukkanPaneli.Api.Data;
 /// <summary>Tek bir kaydın değişikliği: durum (Added / Modified / Deleted) ve önceki/sonraki alan değerleri.</summary>
 public sealed record EntityChange(string Entity, string State, Dictionary<string, JsonElement>? Before, Dictionary<string, JsonElement>? After);
 
-/// <summary>Geri alma sonucu. Başarısızsa Blockers, önce geri alınması gereken sonraki işlemleri listeler.</summary>
-public sealed record UndoResult(AuditLog? Log, string? Error, List<string>? Blockers = null);
+/// <summary>Geri alma sonucu. Başarısızsa Blockers, önce geri alınması gereken sonraki işlemleri listeler.
+/// NotFound: kayıt yok (ya da başka dükkanın kaydı).</summary>
+public sealed record UndoResult(AuditLog? Log, string? Error, List<string>? Blockers = null, bool NotFound = false);
 
 // ============================================================================================
 //  İşlem geçmişi (denetim kaydı) ve geri alma
@@ -92,7 +93,7 @@ public partial class AppDb
     public async Task<UndoResult> UndoAsync(int auditId, Actor actor, CancellationToken ct = default)
     {
         var log = await AuditLogs.FindAsync([auditId], ct);
-        if (log is null) return new(null, "Geçmiş kaydı bulunamadı.");
+        if (log is null) return new(null, "Geçmiş kaydı bulunamadı.", NotFound: true);
         if (!log.Undoable) return new(null, "Bu işlem geri alınamaz.");
         if (log.UndoneAt is not null) return new(null, "Bu işlem zaten geri alınmış.");
 
@@ -192,7 +193,17 @@ public partial class AppDb
     private static Dictionary<string, JsonElement> Snapshot(EntityEntry e, bool original) =>
         e.Properties.ToDictionary(
             p => p.Metadata.Name,
-            p => JsonSerializer.SerializeToElement(original ? p.OriginalValue : p.CurrentValue, p.Metadata.ClrType, SnapshotJson));
+            p => JsonSerializer.SerializeToElement(AsStored(original ? p.OriginalValue : p.CurrentValue), p.Metadata.ClrType, SnapshotJson));
+
+    /// <summary>
+    /// Değeri veritabanında saklanacağı hassasiyete indirir. .NET zamanı 100 ns, PostgreSQL mikrosaniye hassasiyetinde
+    /// tutar; görüntü bellekteki değerden alınırsa geri almadaki "kayıt değişmemiş mi" karşılaştırması hep tutmaz.
+    /// </summary>
+    private static object? AsStored(object? value) => value switch
+    {
+        DateTime d => new DateTime(d.Ticks - d.Ticks % 10, d.Kind),
+        _ => value,
+    };
 
     private static object? FromJson(JsonElement j, Type t) =>
         j.ValueKind == JsonValueKind.Null ? null : JsonSerializer.Deserialize(j, t, SnapshotJson);

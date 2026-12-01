@@ -1,11 +1,14 @@
+using System.Text.Json.Serialization;
+
 namespace DukkanPaneli.Api.Data;
 
 /// <summary>
 /// İşlem geçmişinin bir satırı: kim, ne zaman, ne yaptı. <see cref="Changes"/> etkilenen her kaydın
 /// önceki ve sonraki hâlini JSON olarak tutar; geri alma bu bilgiyle yapılır (bkz. AppDb.Audit.cs).
 /// </summary>
-public class AuditLog
+public class AuditLog : IShopOwned
 {
+    [JsonIgnore] public int ShopId { get; set; }
     public int Id { get; set; }
     public DateTime At { get; set; }
     public int? UserId { get; set; }

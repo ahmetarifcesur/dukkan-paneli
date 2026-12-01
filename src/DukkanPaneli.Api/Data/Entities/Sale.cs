@@ -1,8 +1,15 @@
+using System.Text.Json.Serialization;
+
 namespace DukkanPaneli.Api.Data;
 
-public class Sale
+public class Sale : IShopOwned
 {
+    [JsonIgnore] public int ShopId { get; set; }
     public int Id { get; set; }
+
+    /// <summary>Fiş numarası: dükkan içinde 1'den başlayıp artar (Id bütün dükkanlarda ortak olduğu için kullanılmaz).</summary>
+    public int Number { get; set; }
+
     public DateOnly Date { get; set; }
     public DateTime CreatedAt { get; set; }
     public string CreatedBy { get; set; } = "";
@@ -34,8 +41,9 @@ public class Sale
 /// Satış kalemi. Ürün adı, fiyatı ve maliyeti satış anındaki hâliyle kopyalanır;
 /// ürün sonradan değişse de eski fişler aynı kalır.
 /// </summary>
-public class SaleLine
+public class SaleLine : IShopOwned
 {
+    [JsonIgnore] public int ShopId { get; set; }
     public int Id { get; set; }
     public int SaleId { get; set; }
     public int ProductId { get; set; }

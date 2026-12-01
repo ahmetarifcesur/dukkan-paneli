@@ -1,9 +1,11 @@
+using System.Text.Json.Serialization;
+
 namespace DukkanPaneli.Api.Data;
 
-/// <summary>Anahtar/değer ayarları (dükkan adı, varsayılan KDV oranı).</summary>
-public class Setting
+/// <summary>Dükkan başına anahtar/değer ayarları (varsayılan KDV oranı). Dükkan adı <see cref="Shop.Name"/>'dedir.</summary>
+public class Setting : IShopOwned
 {
-    public const string ShopName = "shopName";
+    [JsonIgnore] public int ShopId { get; set; }
     public const string DefaultVatRate = "defaultVatRate";
 
     public string Key { get; set; } = "";

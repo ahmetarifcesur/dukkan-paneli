@@ -10,10 +10,17 @@ namespace DukkanPaneli.Tests.Support;
 /// </summary>
 public abstract class ApiTestBase : IDisposable
 {
-    protected readonly TestApp App = new();
+    protected readonly TestApp App;
     protected readonly HttpClient Http;
 
-    protected ApiTestBase() => Http = App.Client();
+    protected ApiTestBase() : this(new TestApp()) { }
+
+    /// <summary>Özel ayarlı bir uygulamayla (ör. platform yöneticisi e-postası) çalışan test sınıfları için.</summary>
+    protected ApiTestBase(TestApp app)
+    {
+        App = app;
+        Http = App.Client();
+    }
 
     public void Dispose()
     {
@@ -55,15 +62,38 @@ public abstract class ApiTestBase : IDisposable
 
     /* ---------------- senaryo yardımcıları ---------------- */
 
-    protected Task SetupOwner(bool demo = false) =>
-        Ok(Post("/api/auth/setup", new { shopName = "Test Dükkan", displayName = "Ahmet", userName = "sahip", password = "gizli-sifre-1", loadDemo = demo }));
+    public const string OwnerEmail = "sahip@test.com";
+    public const string OwnerPassword = "gizli-sifre-1";
+
+    /// <summary>Kayıtla açılan dükkanın kodu (çalışan girişinde kullanılır). <see cref="SetupOwner"/> doldurur.</summary>
+    protected string ShopCode { get; private set; } = "";
+
+    /// <summary>Verilen istemciyle yeni bir dükkan açar (kayıt); istemcinin oturumu açılır. Dükkan kodunu döndürür.</summary>
+    protected static async Task<string> Register(HttpClient client, string shopName = "Test Dükkan", string email = OwnerEmail,
+        string password = OwnerPassword, bool demo = false)
+    {
+        await Ok(client.PostAsJsonAsync("/api/auth/register", new { shopName, displayName = "Ahmet", email, password, loadDemo = demo }));
+        var status = await Ok(client.GetAsync("/api/auth/status"));
+        return status.GetProperty("shop").GetProperty("code").GetString()!;
+    }
+
+    /// <summary>Varsayılan istemciyle "Test Dükkan"ı açar ve sahibi olarak oturum açar.</summary>
+    protected async Task SetupOwner(bool demo = false) => ShopCode = await Register(Http, demo: demo);
+
+    /// <summary>Sahip girişi (e-posta + şifre).</summary>
+    protected static Task<HttpResponseMessage> OwnerLogin(HttpClient client, string email = OwnerEmail, string password = OwnerPassword) =>
+        client.PostAsJsonAsync("/api/auth/login", new { email, password });
+
+    /// <summary>Çalışan girişi (dükkan kodu + kullanıcı adı + şifre).</summary>
+    protected static Task<HttpResponseMessage> StaffLogin(HttpClient client, string shopCode, string userName, string password) =>
+        client.PostAsJsonAsync("/api/auth/login", new { shopCode, userName, password });
 
     /// <summary>Çalışan hesabı açar ve o hesapla giriş yapmış ayrı bir istemci döndürür.</summary>
     protected async Task<HttpClient> StaffClient(string userName = "kasa", string password = "kasa-sifre-1")
     {
         await Ok(Post("/api/users", new { userName, displayName = "Kasa", role = "Calisan", password }));
         var staff = App.Client();
-        await Ok(staff.PostAsJsonAsync("/api/auth/login", new { userName, password }));
+        await Ok(StaffLogin(staff, ShopCode, userName, password));
         return staff;
     }
 

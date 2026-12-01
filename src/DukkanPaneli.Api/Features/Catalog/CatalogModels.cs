@@ -42,5 +42,6 @@ public sealed record MovementDto(int Id, DateOnly Date, DateTime CreatedAt, stri
 
 internal static class MovementText
 {
-    public static string? SaleNo(int? saleId) => saleId is int s ? Format.SaleNo(s) : null;
+    /// <summary>Hareketin bağlı olduğu satışın fiş numarası. Sale yüklenmiş olmalı: .Include(m => m.Sale)</summary>
+    public static string? SaleNo(StockMovement m) => m.Sale is { } s ? Format.SaleNo(s.Number) : null;
 }

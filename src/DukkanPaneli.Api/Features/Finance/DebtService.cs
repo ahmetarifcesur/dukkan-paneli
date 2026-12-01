@@ -8,7 +8,7 @@ namespace DukkanPaneli.Api.Features.Finance;
 public sealed class DebtService(AppDb db)
 {
     public async Task<List<DebtDto>> ListAsync() =>
-        (await db.Debts.AsNoTracking().Include(d => d.Payments).ToListAsync()).Select(DebtDto.From).ToList();
+        (await db.Debts.AsNoTracking().Include(d => d.Payments).Include(d => d.Sale).ToListAsync()).Select(DebtDto.From).ToList();
 
     public async Task<OpResult> CreateAsync(Actor actor, DebtRequest r)
     {
@@ -70,7 +70,7 @@ public sealed class DebtService(AppDb db)
     {
         var d = await LoadAsync(id);
         if (d is null) return OpResult.NotFound("Kayıt bulunamadı.");
-        if (d.SaleId is int s) return OpResult.Fail($"Bu alacak {Format.SaleNo(s)} numaralı veresiye satıştan oluştu. Satışı iptal edin.");
+        if (d.Sale is { } s) return OpResult.Fail($"Bu alacak {Format.SaleNo(s.Number)} numaralı veresiye satıştan oluştu. Satışı iptal edin.");
         if (d.StockMovementId is not null) return OpResult.Fail("Bu borç vadeli bir stok girişinden oluştu. Geçmiş ekranından stok girişini geri alın.");
         if (d.Payments.Count > 0) return OpResult.Fail("Bu kaydın ödemeleri var. Önce ödemeleri iptal edin.");
         db.Debts.Remove(d);
@@ -123,7 +123,7 @@ public sealed class DebtService(AppDb db)
         return OpResult.Ok(log);
     }
 
-    private Task<Debt?> LoadAsync(int id) => db.Debts.Include(x => x.Payments).FirstOrDefaultAsync(x => x.Id == id);
+    private Task<Debt?> LoadAsync(int id) => db.Debts.Include(x => x.Payments).Include(x => x.Sale).FirstOrDefaultAsync(x => x.Id == id);
 
     private async Task<Supplier?> FindSupplierAsync(string name) =>
         (await db.Suppliers.AsNoTracking().Where(s => !s.IsArchived).ToListAsync()).FirstOrDefault(s => Input.SameText(s.Name, name));

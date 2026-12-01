@@ -19,5 +19,6 @@ public sealed record Actor(int? Id, string Name, Role Role)
     {
         public const string DisplayName = "display";
         public const string SecurityStamp = "stamp";
+        public const string Shop = "shop";
     }
 }

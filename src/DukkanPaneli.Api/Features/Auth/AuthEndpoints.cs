@@ -11,25 +11,23 @@ namespace DukkanPaneli.Api.Features.Auth;
 /// </summary>
 public static class AuthEndpoints
 {
+    /// <summary>
+    /// E-postadaki bağlantının başı. Yayında App:PublicUrl zorunludur (bkz. EmailSetup): isteğin Host başlığına
+    /// güvenilirse saldırgan, kurbanın sıfırlama e-postasına kendi sitesinin adresini koydurabilir. Geliştirmede
+    /// ayarlanmamışsa isteğin adresi kullanılır.
+    /// </summary>
+    private static string PublicBaseUrl(HttpContext ctx, IConfiguration config) =>
+        (config["App:PublicUrl"] is { Length: > 0 } url ? url : $"{ctx.Request.Scheme}://{ctx.Request.Host}").TrimEnd('/');
+
     public static void MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
         var auth = app.MapGroup("/api/auth");
 
-        auth.MapGet("/status", async (HttpContext ctx, AuthService svc, SetupGuard guard) =>
-        {
-            var s = await svc.StatusAsync(ctx.User);
-            return Results.Ok(s with { SetupTokenRequired = s.NeedsSetup && guard.TokenRequired });
-        });
+        auth.MapGet("/status", async (HttpContext ctx, AuthService svc) => Results.Ok(await svc.StatusAsync(ctx.User)));
 
-        auth.MapPost("/setup", async (SetupRequest req, HttpContext ctx, AuthService svc, SetupGuard guard) =>
+        auth.MapPost("/register", async (RegisterRequest req, HttpContext ctx, AuthService svc) =>
         {
-            if (!guard.IsAllowed(ctx, req.SetupToken))
-                return HttpResults.Fail(guard.TokenRequired
-                    ? "Kurulum anahtarı hatalı."
-                    : "Kurulum yalnızca sunucu bilgisayarından (localhost) ya da kurulum anahtarıyla yapılabilir. " +
-                      "Anahtarı Setup__Token ortam değişkeniyle tanımlayın.", StatusCodes.Status403Forbidden);
-
-            var r = await svc.SetupAsync(req);
+            var r = await svc.RegisterAsync(req);
             if (!r.Succeeded) return HttpResults.Fail(r.Error!, r.Status);
             await AuthService.SignInAsync(ctx, r.Value!);
             return Results.Ok(new { user = MeDto.From(r.Value!) });
@@ -41,6 +39,18 @@ public static class AuthEndpoints
             if (!r.Succeeded) return HttpResults.Fail(r.Error!, r.Status);
             await AuthService.SignInAsync(ctx, r.Value!);
             return Results.Ok(new { user = MeDto.From(r.Value!) });
+        }).RequireRateLimiting(AuthSetup.LoginRateLimit);
+
+        auth.MapPost("/forgot-password", (ForgotPasswordRequest req, HttpContext ctx, PasswordResetQueue queue, IConfiguration config) =>
+        {
+            queue.Enqueue(req.Email, PublicBaseUrl(ctx, config));
+            return Results.Ok(new { message = PasswordResetService.SameAnswer });
+        }).RequireRateLimiting(AuthSetup.LoginRateLimit);
+
+        auth.MapPost("/reset-password", async (ResetPasswordRequest req, PasswordResetService svc) =>
+        {
+            var r = await svc.ResetAsync(req);
+            return r.Succeeded ? Results.Ok() : HttpResults.Fail(r.Error!, r.Status);
         }).RequireRateLimiting(AuthSetup.LoginRateLimit);
 
         auth.MapPost("/logout", async (HttpContext ctx) =>

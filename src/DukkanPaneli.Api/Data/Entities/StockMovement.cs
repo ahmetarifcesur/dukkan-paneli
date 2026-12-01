@@ -3,8 +3,9 @@ using System.Text.Json.Serialization;
 namespace DukkanPaneli.Api.Data;
 
 /// <summary>Stoktaki her değişikliğin kaydı. Bir ürünün hareketlerinin toplamı güncel stoğa eşittir.</summary>
-public class StockMovement
+public class StockMovement : IShopOwned
 {
+    [JsonIgnore] public int ShopId { get; set; }
     public int Id { get; set; }
     public int ProductId { get; set; }
     public DateOnly Date { get; set; }

@@ -10,7 +10,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services
     .AddDukkanDatabase(builder.Configuration, builder.Environment)
     .AddDukkanAuth(builder.Environment)
-    .AddDukkanServices();
+    .AddDukkanServices()
+    .AddDukkanEmail(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 
@@ -44,6 +45,7 @@ app.UseStaticFiles(new StaticFileOptions
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseShopReadOnlyGuard(); // deneme/abonelik bittiyse değişiklik yok (402), okuma ve dışa aktarma açık
 
 app.MapDukkanEndpoints();
 

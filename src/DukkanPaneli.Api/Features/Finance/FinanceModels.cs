@@ -21,9 +21,9 @@ public sealed record DebtDto(int Id, DebtKind Kind, string Party, int? SupplierI
     decimal Remaining, DateOnly Date, DateOnly? DueDate, string Note, int? SaleId, string? SaleNo, bool Linked,
     IEnumerable<DebtPaymentDto> Payments)
 {
-    /// <summary>Payments yüklenmiş bir Debt'ten üretir.</summary>
+    /// <summary>Payments ve Sale yüklenmiş bir Debt'ten üretir.</summary>
     public static DebtDto From(Debt d) => new(
         d.Id, d.Kind, d.Party, d.SupplierId, d.Amount, d.OpeningPaid, d.Paid, d.Remaining, d.Date, d.DueDate, d.Note,
-        d.SaleId, d.SaleId is int s ? Format.SaleNo(s) : null, d.IsLinked,
+        d.SaleId, d.Sale is { } s ? Format.SaleNo(s.Number) : null, d.IsLinked,
         d.Payments.OrderBy(p => p.Date).ThenBy(p => p.Id).Select(p => new DebtPaymentDto(p.Id, p.Amount, p.Date, p.CreatedBy)));
 }

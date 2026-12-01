@@ -16,8 +16,7 @@ public sealed class UserService(AppDb db, IPasswordHasher<User> hasher)
 
         var today = Clock.Today;
         var monthStart = new DateOnly(today.Year, today.Month, 1);
-        // Para alanları veritabanında ölçeklenmiş tamsayı olarak duruyor (ScaledDecimalConverter); SQL'de toplamak
-        // yerine bu ayın satışlarını belleğe alıp gruplamak hem basit hem yeterince hızlı (tek dükkan).
+        // Bu ayın satışlarını belleğe alıp gruplamak basit ve bir dükkanın aylık satış sayısı için yeterince hızlı.
         var monthSales = await db.Sales.AsNoTracking()
             .Where(s => !s.IsCancelled && s.CreatedById != null && s.Date >= monthStart && s.Date <= today)
             .Select(s => new { s.CreatedById, s.Date, s.Total })

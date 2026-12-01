@@ -9,10 +9,10 @@ public sealed class CashService(AppDb db)
 {
     /// <summary>
     /// Otomatik oluşmuş (bağlı) kayıt elle değiştirilirse satış/stok/borç ile tutarsızlık oluşur.
-    /// Bu yüzden kilitlidir; mesaj kullanıcıya doğru yolu gösterir. Kilitli değilse null.
+    /// Bu yüzden kilitlidir; mesaj kullanıcıya doğru yolu gösterir. Kilitli değilse null. Sale yüklenmiş olmalı.
     /// </summary>
     public static string? LockReason(CashEntry c) =>
-        c.SaleId is int s ? $"Bu kayıt {Format.SaleNo(s)} numaralı satıştan otomatik oluştu. Değiştirmek için satışı iptal edin veya Geçmiş ekranından geri alın."
+        c.Sale is { } s ? $"Bu kayıt {Format.SaleNo(s.Number)} numaralı satıştan otomatik oluştu. Değiştirmek için satışı iptal edin veya Geçmiş ekranından geri alın."
         : c.DebtPaymentId is not null ? "Bu kayıt bir borç ödemesi/tahsilatından oluştu. Borç & Alacak ekranından ödemeyi iptal edin."
         : c.StockMovementId is not null ? "Bu kayıt bir stok girişinden oluştu. Geçmiş ekranından stok girişini geri alın."
         : null;
@@ -43,7 +43,7 @@ public sealed class CashService(AppDb db)
 
     public async Task<OpResult> UpdateAsync(Actor actor, int id, CashRequest r)
     {
-        var c = await db.CashEntries.FindAsync(id);
+        var c = await db.CashEntries.Include(x => x.Sale).FirstOrDefaultAsync(x => x.Id == id);
         if (c is null) return OpResult.NotFound("Kayıt bulunamadı.");
         if (LockReason(c) is { } locked) return OpResult.Fail(locked);
         if (Validate(r) is { } error) return OpResult.Fail(error);
@@ -62,7 +62,7 @@ public sealed class CashService(AppDb db)
 
     public async Task<OpResult> DeleteAsync(Actor actor, int id)
     {
-        var c = await db.CashEntries.FindAsync(id);
+        var c = await db.CashEntries.Include(x => x.Sale).FirstOrDefaultAsync(x => x.Id == id);
         if (c is null) return OpResult.NotFound("Kayıt bulunamadı.");
         if (LockReason(c) is { } locked) return OpResult.Fail(locked);
         db.CashEntries.Remove(c);

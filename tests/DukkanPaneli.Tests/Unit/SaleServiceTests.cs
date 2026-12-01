@@ -1,18 +1,18 @@
 using DukkanPaneli.Api.Common;
 using DukkanPaneli.Api.Data;
 using DukkanPaneli.Api.Features.Sales;
-using Microsoft.Data.Sqlite;
+using DukkanPaneli.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 
 namespace DukkanPaneli.Tests.Unit;
 
 /// <summary>
-/// Servisi HTTP olmadan, doğrudan çağırarak test etmek. Veritabanı bellekte (":memory:") tutulur;
-/// bağlantı açık kaldıkça veritabanı yaşar, test bitince kaybolur.
+/// Servisi HTTP olmadan, doğrudan çağırarak test etmek. Her test geçici bir PostgreSQL veritabanı açar,
+/// test bitince silinir (bkz. TestDatabase).
 /// </summary>
 public sealed class SaleServiceTests : IDisposable
 {
-    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+    private readonly TestDatabase _database = new();
     private readonly AppDb _db;
     private readonly SaleService _sales;
     private static readonly Actor Owner = new(1, "Sahip", Role.Owner);
@@ -20,9 +20,14 @@ public sealed class SaleServiceTests : IDisposable
 
     public SaleServiceTests()
     {
-        _connection.Open();
-        _db = new AppDb(new DbContextOptionsBuilder<AppDb>().UseSqlite(_connection).Options);
-        _db.Database.Migrate();
+        var options = new DbContextOptionsBuilder<AppDb>().UseNpgsql(_database.ConnectionString).Options;
+        using (var setup = new AppDb(options, new ShopContext()))
+        {
+            setup.Database.Migrate();
+            setup.Shops.Add(new Shop { Id = 1, Name = "Test", Code = "test", TrialEndsAt = DateTime.UtcNow.AddDays(14) });
+            setup.SaveChanges();
+        }
+        _db = new AppDb(options, ShopContext.For(1));
         // Satış, yapan kullanıcıya numarasıyla bağlanır (Sale.CreatedById); kullanıcılar gerçekten var olmalı.
         _db.Users.AddRange(
             new User { Id = Owner.Id!.Value, UserName = "sahip", DisplayName = Owner.Name, Role = Role.Owner },
@@ -34,7 +39,7 @@ public sealed class SaleServiceTests : IDisposable
     public void Dispose()
     {
         _db.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     private async Task<Product> AddProduct(decimal stock = 10, decimal price = 100, decimal vat = 20)

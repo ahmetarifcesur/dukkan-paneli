@@ -1,14 +1,17 @@
+using DukkanPaneli.Api.Common;
 using Microsoft.EntityFrameworkCore;
 
 namespace DukkanPaneli.Api.Data;
 
 /// <summary>
 /// EF Core veritabanı bağlamı: tablolar (DbSet) ve aralarındaki ilişkiler burada tanımlanır.
-/// Denetim kaydı ve geri alma aynı sınıfın diğer parçasındadır: <c>AppDb.Audit.cs</c>.
+/// Denetim kaydı ve geri alma aynı sınıfın diğer parçasındadır: <c>AppDb.Audit.cs</c>;
+/// dükkanlara süzme ise <c>AppDb.Shops.cs</c>'te.
 /// Şema değişince yeni migration üretilir: <c>dotnet ef migrations add Ad -o Data/Migrations</c>.
 /// </summary>
-public partial class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
+public partial class AppDb(DbContextOptions<AppDb> options, ShopContext shop) : DbContext(options)
 {
+    public DbSet<Shop> Shops => Set<Shop>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Setting> Settings => Set<Setting>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
@@ -21,11 +24,13 @@ public partial class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<DebtPayment> DebtPayments => Set<DebtPayment>();
     public DbSet<CalendarEvent> Events => Set<CalendarEvent>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
 
     /// <summary>Tüm modele uygulanan kurallar: belirli bir türdeki her sütun nasıl saklanacak.</summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder b)
     {
-        b.Properties<decimal>().HaveConversion<ScaledDecimalConverter>();
+        // Para ve miktarlar 4 ondalık basamakla PostgreSQL numeric olarak saklanır (SQL'de toplama/sıralama doğru çalışır).
+        b.Properties<decimal>().HavePrecision(18, 4);
         b.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
 
         // Enum'lar sayı yerine ad olarak saklanır: veritabanını açınca "Income" okumak 0'dan anlaşılırdır
@@ -43,13 +48,16 @@ public partial class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         // sessizce silmemeli. Silme gerekiyorsa servis bunu açıkça yapar (ve geçmişe yazılır).
         const DeleteBehavior Restrict = DeleteBehavior.Restrict;
 
-        m.Entity<User>().HasIndex(x => x.UserName).IsUnique();
-        m.Entity<Setting>().HasKey(x => x.Key);
+        m.Entity<Shop>().HasIndex(x => x.Code).IsUnique();
+        m.Entity<User>().HasIndex(x => new { x.ShopId, x.UserName }).IsUnique(); // kullanıcı adı dükkan içinde benzersiz
+        m.Entity<User>().HasIndex(x => x.Email).IsUnique();                       // e-posta bütün sitede benzersiz (boşlar hariç)
+        m.Entity<Setting>().HasKey(x => new { x.ShopId, x.Key });
 
         m.Entity<Product>().HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(Restrict);
 
         m.Entity<Sale>().HasMany(x => x.Lines).WithOne().HasForeignKey(x => x.SaleId).OnDelete(Restrict);
         m.Entity<Sale>().HasIndex(x => x.Date);
+        m.Entity<Sale>().HasIndex(x => new { x.ShopId, x.Number }).IsUnique(); // fiş no dükkan içinde benzersiz
         m.Entity<Sale>().HasOne<User>().WithMany().HasForeignKey(x => x.CreatedById).OnDelete(Restrict);
         m.Entity<SaleLine>().HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(Restrict);
 
@@ -69,9 +77,13 @@ public partial class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 
         m.Entity<CalendarEvent>().HasIndex(x => x.Date);
         m.Entity<AuditLog>().HasIndex(x => x.At);
+        m.Entity<PasswordResetToken>().HasIndex(x => x.TokenHash).IsUnique();
+        m.Entity<PasswordResetToken>().HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(Restrict);
+
+        ConfigureShops(m); // her dükkan kaydına ShopId yabancı anahtarı ve dükkan süzmesi (AppDb.Shops.cs)
     }
 
-    /// <summary>Ayarları sözlük olarak okur.</summary>
+    /// <summary>Oturumdaki dükkanın ayarlarını sözlük olarak okur.</summary>
     public Task<Dictionary<string, string>> ReadSettingsAsync(CancellationToken ct = default) =>
         Settings.AsNoTracking().ToDictionaryAsync(s => s.Key, s => s.Value, ct);
 }

@@ -17,8 +17,8 @@ public static class ReportEndpoints
         {
             var range = DateRange.Of(from, to);
             var data = await svc.LoadAsync(range);
-            var shop = (await db.ReadSettingsAsync()).GetValueOrDefault(Setting.ShopName, "Dükkan");
-            return Results.File(ExcelExporter.Export(data, shop),
+            var shop = await db.CurrentShopAsync();
+            return Results.File(ExcelExporter.Export(data, shop.Name),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ExcelExporter.FileName(range));
         });
     }

@@ -8,6 +8,7 @@ using DukkanPaneli.Api.Features.Catalog;
 using DukkanPaneli.Api.Features.Dashboard;
 using DukkanPaneli.Api.Features.Finance;
 using DukkanPaneli.Api.Features.History;
+using DukkanPaneli.Api.Features.Platform;
 using DukkanPaneli.Api.Features.Reports;
 using DukkanPaneli.Api.Features.Sales;
 using Microsoft.EntityFrameworkCore;
@@ -18,15 +19,17 @@ namespace DukkanPaneli.Api.Infrastructure;
 public static class ServiceRegistration
 {
     /// <summary>
-    /// Veritabanı: varsayılan App_Data/dukkan.db. Testler "ConnectionStrings:Default" ayarıyla
-    /// geçici bir dosya verir (bkz. tests/…/TestApp.cs).
+    /// Veritabanı: PostgreSQL. Bağlantı "ConnectionStrings:Default" ayarından okunur; yerelde
+    /// <c>dotnet user-secrets</c>, sunucuda <c>ConnectionStrings__Default</c> ortam değişkeni (bkz. README).
+    /// Testler her test için geçici bir veritabanı verir (bkz. tests/…/TestApp.cs).
     /// </summary>
     public static IServiceCollection AddDukkanDatabase(this IServiceCollection services, IConfiguration config, IWebHostEnvironment env)
     {
-        var dataDir = Path.Combine(env.ContentRootPath, "App_Data");
-        Directory.CreateDirectory(dataDir);
-        var connectionString = config.GetConnectionString("Default") ?? $"Data Source={Path.Combine(dataDir, "dukkan.db")}";
-        return services.AddDbContext<AppDb>(o => o.UseSqlite(connectionString));
+        Directory.CreateDirectory(Path.Combine(env.ContentRootPath, "App_Data")); // oturum anahtarları ve geliştirme e-postaları
+        var connectionString = config.GetConnectionString("Default") is { Length: > 0 } cs
+            ? cs
+            : throw new InvalidOperationException("ConnectionStrings:Default ayarı yok. Bkz. README > Kurulum.");
+        return services.AddDbContext<AppDb>(o => o.UseNpgsql(connectionString));
     }
 
     /// <summary>
@@ -41,8 +44,11 @@ public static class ServiceRegistration
             o.SerializerOptions.Converters.Add(new CleanDecimalConverter());
         });
 
-        services.AddSingleton<SetupGuard>();
+        services.AddHttpContextAccessor();
+        services.AddScoped<ShopContext>(); // bu isteğin dükkanı (oturum çerezinden); AppDb süzmeyi buna göre yapar
         services.AddScoped<AuthService>();
+        services.AddScoped<PasswordResetService>();
+        services.AddSingleton<PasswordResetQueue>();
         services.AddScoped<UserService>();
         services.AddScoped<ProductService>();
         services.AddScoped<StockService>();
@@ -56,8 +62,8 @@ public static class ServiceRegistration
         services.AddScoped<ReportService>();
         services.AddScoped<AdminService>();
         services.AddScoped<DemoDataService>();
-        services.AddSingleton<AutoBackupService>();
-        services.AddHostedService(sp => sp.GetRequiredService<AutoBackupService>()); // günlük otomatik yedek
+        services.AddScoped<PlatformAdmins>();
+        services.AddScoped<PlatformService>();
         return services;
     }
 
@@ -72,6 +78,7 @@ public static class ServiceRegistration
         app.MapHistoryEndpoints();
         app.MapReportEndpoints();
         app.MapAdminEndpoints();
+        app.MapPlatformEndpoints();
         app.MapFallback("/api/{**rest}", () => HttpResults.Fail("Bulunamadı.", StatusCodes.Status404NotFound));
     }
 }

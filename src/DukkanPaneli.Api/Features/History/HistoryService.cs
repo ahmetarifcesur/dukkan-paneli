@@ -73,6 +73,7 @@ public sealed class HistoryService(AppDb db)
     public async Task<OpResult> UndoAsync(Actor actor, int id)
     {
         var r = await db.UndoAsync(id, actor);
+        if (r.NotFound) return OpResult.NotFound(r.Error!);
         return r.Error is null ? OpResult.Ok(r.Log!) : OpResult.Fail(r.Error, StatusCodes.Status409Conflict, r.Blockers);
     }
 

@@ -7,9 +7,6 @@ namespace DukkanPaneli.Tests.Api;
 /// <summary>Yayına çıkmadan önce kapatılan açıkların testleri.</summary>
 public class SecurityTests : ApiTestBase
 {
-    private static object SetupBody(string? token = null) =>
-        new { shopName = "Test", userName = "sahip", password = "gizli-sifre-1", loadDemo = false, setupToken = token };
-
     [Fact]
     public async Task Calisanin_gonderdigi_fiyat_yok_sayilir()
     {
@@ -37,28 +34,14 @@ public class SecurityTests : ApiTestBase
     }
 
     [Fact]
-    public async Task Kurulum_anahtari_ayarliysa_zorunludur()
+    public void Yayinda_App_PublicUrl_ayarlanmadan_uygulama_acilmaz()
     {
-        using var app = new TestApp(settings: new() { ["Setup:Token"] = "dogru-anahtar" });
-        var http = app.Client();
-
-        var status = await Ok(http.GetAsync("/api/auth/status"));
-        Assert.True(status.GetProperty("setupTokenRequired").GetBoolean());
-
-        Assert.Equal(HttpStatusCode.Forbidden, (await Fails(http.PostAsJsonAsync("/api/auth/setup", SetupBody()))).Code);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Fails(http.PostAsJsonAsync("/api/auth/setup", SetupBody("yanlis")))).Code);
-        await Ok(http.PostAsJsonAsync("/api/auth/setup", SetupBody("dogru-anahtar")));
-    }
-
-    [Fact]
-    public async Task Yayinda_anahtarsiz_kurulum_disaridan_yapilamaz()
-    {
-        // Test sunucusunda istek "uzaktan" gelir (IP yok, localhost değil).
+        // Ayarlanmazsa e-postadaki sıfırlama bağlantısı isteğin Host başlığından kurulur; saldırgan kendi sitesini koydurabilir.
         using var app = new TestApp(environment: "Production");
-        var http = app.Client();
-        var (code, error) = await Fails(http.PostAsJsonAsync("/api/auth/setup", SetupBody()));
-        Assert.Equal(HttpStatusCode.Forbidden, code);
-        Assert.Contains("Setup__Token", error);
+        var e = Assert.ThrowsAny<Exception>(() => app.Client());
+        Assert.Contains("App:PublicUrl", e.ToString());
+        using var ok = new TestApp(environment: "Production", settings: new() { ["App:PublicUrl"] = "https://dukkan.example" });
+        ok.Client().Dispose();
     }
 
     [Fact]

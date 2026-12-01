@@ -24,6 +24,8 @@ public sealed class DemoDataService(AppDb db)
         await db.Events.ExecuteDeleteAsync();
         // Silinen kayıtlara dokunan eski işlemler artık geri alınamaz.
         await db.AuditLogs.ExecuteUpdateAsync(s => s.SetProperty(a => a.Undoable, false));
+        // Hiç satış kalmadı ve eski satışlar geri getirilemez: fiş numaraları yeniden 1'den başlayabilir.
+        await db.Shops.Where(s => s.Id == db.ShopId).ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSaleNumber, 0));
         await tx.CommitAsync();
         db.ChangeTracker.Clear();
     }
@@ -37,6 +39,7 @@ public sealed class DemoDataService(AppDb db)
         var today = Clock.Today;
         DateTime At(DateOnly d, int hour) => d.ToDateTime(new TimeOnly(hour, Between(0, 59))).ToUniversalTime();
         var by = actor.Name;
+        var saleNo = 0; // fiş numaraları (temizlikten sonra dükkan 1'den başlar)
 
         var sups = new[]
         {
@@ -98,6 +101,7 @@ public sealed class DemoDataService(AppDb db)
                 var credit = day == today.AddDays(-8) && n == 0;
                 var sale = new Sale
                 {
+                    Number = ++saleNo,
                     Date = day, CreatedAt = At(day, Between(9, 19)), CreatedBy = by, CreatedById = actor.Id,
                     PaymentType = credit ? PaymentType.OnCredit : rnd.NextDouble() < 0.65 ? PaymentType.Cash : PaymentType.Card,
                     Customer = credit ? "Mehmet Bey" : customers[Between(0, customers.Length - 1)],
@@ -166,6 +170,7 @@ public sealed class DemoDataService(AppDb db)
             new CalendarEvent { Title = "Yılbaşı kampanyası başlıyor", Date = nextMonth.AddDays(14), Time = "09:00", Type = "kampanya", Note = "Hediyelik kutularda %15 indirim" });
 
         await db.SaveChangesAsync();
+        await db.Shops.Where(s => s.Id == db.ShopId).ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSaleNumber, saleNo));
         var log = new AuditLog { At = DateTime.UtcNow, UserId = actor.Id, UserName = actor.Name, Action = "demo.load", Summary = "Örnek veriler yüklendi (önceki veriler silindi)", Undoable = false };
         db.AuditLogs.Add(log);
         await db.SaveChangesAsync();

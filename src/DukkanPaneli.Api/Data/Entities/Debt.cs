@@ -3,8 +3,9 @@ using System.Text.Json.Serialization;
 namespace DukkanPaneli.Api.Data;
 
 /// <summary>Borç (dükkanın ödeyeceği) ya da alacak (dükkanın tahsil edeceği).</summary>
-public class Debt
+public class Debt : IShopOwned
 {
+    [JsonIgnore] public int ShopId { get; set; }
     public int Id { get; set; }
     public DebtKind Kind { get; set; }
 
@@ -37,8 +38,9 @@ public class Debt
     public decimal Remaining => Amount - Paid;
 }
 
-public class DebtPayment
+public class DebtPayment : IShopOwned
 {
+    [JsonIgnore] public int ShopId { get; set; }
     public int Id { get; set; }
     public int DebtId { get; set; }
     public decimal Amount { get; set; }

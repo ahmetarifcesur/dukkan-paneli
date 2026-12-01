@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using DukkanPaneli.Tests.Support;
 
@@ -24,6 +25,47 @@ public class SalesTests : ApiTestBase
 
         var (_, err) = await Fails(Post("/api/sales", new { paymentType = "Nakit", lines = new[] { new { productId = pid, quantity = 8m } } }));
         Assert.Contains("Yetersiz stok", err);
+    }
+
+    [Fact]
+    public async Task Her_dukkanin_fis_numarasi_1_den_baslar()
+    {
+        await SetupOwner();
+        var pid = await NewProduct(stock: 10, price: 10);
+        await Sell(pid, 1);
+        var second = await Ok(Post("/api/sales", new { paymentType = "Nakit", lines = new[] { new { productId = pid, quantity = 1m } } }));
+        Assert.Equal("F-000002", second.GetProperty("data").GetProperty("no").GetString());
+
+        var b = App.Client();
+        await Register(b, shopName: "Öbür Dükkan", email: "b@test.com");
+        var bp = (await Ok(b.PostAsJsonAsync("/api/products", new { name = "Su", category = "", unit = "adet", stock = 5, capacity = 10, minStock = 0, cost = 1, price = 2, vatRate = 20 })))
+            .GetProperty("data").GetProperty("id").GetInt32();
+        var first = await Ok(b.PostAsJsonAsync("/api/sales", new { paymentType = "Veresiye", customer = "Ali", lines = new[] { new { productId = bp, quantity = 1m } } }));
+        Assert.Equal("F-000001", first.GetProperty("data").GetProperty("no").GetString());
+
+        var bSale = (await Ok(b.GetAsync("/api/sales")))[0];
+        Assert.Equal("F-000001", bSale.GetProperty("no").GetString());
+        var debt = (await Ok(b.GetAsync("/api/bootstrap"))).GetProperty("debts")[0];
+        Assert.Equal("F-000001", debt.GetProperty("saleNo").GetString());
+        var mv = (await Ok(b.GetAsync($"/api/products/{bp}/movements"))).GetProperty("movements")[0];
+        Assert.Equal("F-000001", mv.GetProperty("saleNo").GetString());
+    }
+
+    [Fact]
+    public async Task Geri_alinan_satisin_numarasi_tekrar_kullanilmaz_ve_yeniden_uygulanabilir()
+    {
+        await SetupOwner();
+        var p1 = await NewProduct("Çay", stock: 10, price: 10);
+        var p2 = await NewProduct("Şeker", stock: 10, price: 10);
+        var first = await Sell(p1, 1); // F-000001
+        var undo = AuditId(await Ok(Post($"/api/history/{first}/undo")));
+
+        var next = await Ok(Post("/api/sales", new { paymentType = "Nakit", lines = new[] { new { productId = p2, quantity = 1m } } }));
+        Assert.Equal("F-000002", next.GetProperty("data").GetProperty("no").GetString());
+
+        await Ok(Post($"/api/history/{undo}/undo")); // geri almayı geri al: ilk satış geri gelir
+        var numbers = (await Ok(Get("/api/sales"))).EnumerateArray().Select(s => s.GetProperty("no").GetString()).OrderBy(x => x).ToArray();
+        Assert.Equal(new[] { "F-000001", "F-000002" }, numbers);
     }
 
     [Fact]

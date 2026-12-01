@@ -128,7 +128,7 @@ public sealed class StockService(AppDb db)
     {
         var p = await db.Products.AsNoTracking().FirstOrDefaultAsync(x => x.Id == productId);
         if (p is null) return null;
-        var list = await db.StockMovements.AsNoTracking().Where(m => m.ProductId == productId)
+        var list = await db.StockMovements.AsNoTracking().Include(m => m.Sale).Where(m => m.ProductId == productId)
             .OrderByDescending(m => m.Date).ThenByDescending(m => m.Id).ToListAsync();
 
         decimal? stockAt = at is { } day ? p.Stock - list.Where(m => m.Date > day).Sum(m => m.Quantity) : null;
@@ -136,13 +136,13 @@ public sealed class StockService(AppDb db)
         return new ProductMovementsDto(
             new ProductBrief(p.Id, p.Name, p.Unit, p.Stock), stockAt, at,
             list.Take(500).Select(m => new ProductMovementDto(m.Id, m.Date, m.CreatedAt, m.CreatedBy, m.Type, Format.Label(m.Type),
-                m.Quantity, m.StockAfter, showCost ? m.UnitCost : null, m.Note, m.SaleId, MovementText.SaleNo(m.SaleId))));
+                m.Quantity, m.StockAfter, showCost ? m.UnitCost : null, m.Note, m.SaleId, MovementText.SaleNo(m))));
     }
 
     /// <summary>Tüm ürünlerin hareketleri (dönem ve tür filtresiyle).</summary>
     public async Task<List<MovementDto>> MovementsAsync(DateRange range, MovementType? type)
     {
-        var q = db.StockMovements.AsNoTracking().Where(m => m.Date >= range.From && m.Date <= range.To);
+        var q = db.StockMovements.AsNoTracking().Include(m => m.Sale).Where(m => m.Date >= range.From && m.Date <= range.To);
         if (type is { } t) q = q.Where(m => m.Type == t);
         var products = await db.Products.AsNoTracking().ToDictionaryAsync(p => p.Id);
         var list = await q.OrderByDescending(m => m.Date).ThenByDescending(m => m.Id).Take(2000).ToListAsync();
@@ -150,7 +150,7 @@ public sealed class StockService(AppDb db)
         {
             var p = products.GetValueOrDefault(m.ProductId);
             return new MovementDto(m.Id, m.Date, m.CreatedAt, m.CreatedBy, m.ProductId, p?.Name, p?.Unit,
-                m.Type, Format.Label(m.Type), m.Quantity, m.StockAfter, m.Note, MovementText.SaleNo(m.SaleId));
+                m.Type, Format.Label(m.Type), m.Quantity, m.StockAfter, m.Note, MovementText.SaleNo(m));
         }).ToList();
     }
 }

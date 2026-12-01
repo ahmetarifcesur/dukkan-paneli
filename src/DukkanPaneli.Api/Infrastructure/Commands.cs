@@ -1,6 +1,5 @@
 using DukkanPaneli.Api.Common;
 using DukkanPaneli.Api.Data;
-using DukkanPaneli.Api.Features.Admin;
 using DukkanPaneli.Api.Features.Auth;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,85 +8,67 @@ namespace DukkanPaneli.Api.Infrastructure;
 /// <summary>
 /// Sunucuda, web arayüzü olmadan çalıştırılan bakım komutları. Örnek:
 /// <code>
-/// dotnet run --project src/DukkanPaneli.Api -- reset-password sahip
-/// dotnet run --project src/DukkanPaneli.Api -- backup
-/// dotnet run --project src/DukkanPaneli.Api -- list-backups
-/// dotnet run --project src/DukkanPaneli.Api -- restore-backup dukkan-2026-11-20.db
+/// dotnet run --project src/DukkanPaneli.Api -- reset-password ali@ornek.com            (dükkan sahibi)
+/// dotnet run --project src/DukkanPaneli.Api -- reset-password merkez-sarkuteri kasa  (çalışan)
+/// dotnet run --project src/DukkanPaneli.Api -- platform-admin ali@ornek.com           (platform yöneticisi yap)
 /// </code>
 /// Bu komutlar sunucuya erişimi olan kişi içindir; bu yüzden web'den çağrılamazlar.
+/// Veritabanı yedeği uygulamanın değil sunucunun işidir: bkz. docs/YEDEKLEME.md (pg_dump).
 /// </summary>
 public static class Commands
 {
     private static readonly Actor ServerActor = new(null, "Sunucu komutu", Role.Owner);
 
     public static bool IsCommand(string[] args) =>
-        args.Length > 0 && args[0] is "reset-password" or "backup" or "list-backups" or "restore-backup" or "help";
+        args.Length > 0 && args[0] is "reset-password" or "platform-admin" or "help";
 
     public static async Task<int> RunAsync(IServiceProvider services, string[] args, TextWriter output)
     {
         using var scope = services.CreateScope();
         var sp = scope.ServiceProvider;
         var db = sp.GetRequiredService<AppDb>();
-        var config = sp.GetRequiredService<IConfiguration>();
-        var dir = Backups.Directory(db, config);
 
         switch (args)
         {
-            case ["reset-password", var userName]:
+            case ["reset-password", _] or ["reset-password", _, _]:
             {
                 await db.Database.MigrateAsync();
-                var r = await sp.GetRequiredService<UserService>().ResetPasswordAsync(ServerActor, userName);
+                // Sunucu komutunda oturum yok: kullanıcıyı bütün dükkanlarda arayıp onun dükkanını seçiyoruz.
+                var users = db.Users.IgnoreQueryFilters();
+                var user = args is [_, var email]
+                    ? await users.FirstOrDefaultAsync(u => u.Email == AuthService.NormalizeEmail(email))
+                    : await users.FirstOrDefaultAsync(u => u.UserName == AuthService.NormalizeUserName(args[2])
+                        && db.Shops.Any(s => s.Id == u.ShopId && s.Code == ShopCodes.Normalize(args[1])));
+                if (user is null) return Error(output, "Kullanıcı bulunamadı.");
+
+                sp.GetRequiredService<ShopContext>().Use(user.ShopId);
+                var r = await sp.GetRequiredService<UserService>().ResetPasswordAsync(ServerActor, user.UserName);
                 if (!r.Succeeded) return Error(output, r.Error!);
-                output.WriteLine($"'{AuthService.NormalizeUserName(userName)}' için geçici şifre: {r.Value}");
+                output.WriteLine($"'{user.Email ?? user.UserName}' için geçici şifre: {r.Value}");
                 output.WriteLine("Bu şifreyle giriş yapıp Ayarlar > Hesabım'dan hemen yeni bir şifre belirleyin.");
                 return 0;
             }
 
-            case ["backup"]:
+            case ["platform-admin", _] or ["platform-admin", _, "--remove"]:
             {
+                // Yetkiyi web'den değil sunucudan veriyoruz: sunucuya erişebilen kişi sitenin sahibidir.
+                // Kayıtta e-posta doğrulanmadığı için "şu e-postayla kaydolan yöneticidir" demek güvenli olmazdı.
                 await db.Database.MigrateAsync();
-                var path = Path.Combine(dir, $"{Backups.Prefix}{DateTime.Now:yyyy-MM-dd-HHmmss}.db");
-                await Backups.CreateAsync(db, path);
-                output.WriteLine($"Yedek alındı: {path}");
+                var grant = args.Length == 2;
+                var normalized = AuthService.NormalizeEmail(args[1]);
+                var changed = await db.Users.IgnoreQueryFilters().Where(u => u.Email == normalized)
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.IsPlatformAdmin, grant));
+                if (changed == 0) return Error(output, "Bu e-postayla kayıtlı kullanıcı yok. Önce siteden kayıt olun.");
+                output.WriteLine(grant ? $"'{normalized}' artık platform yöneticisi." : $"'{normalized}' platform yöneticiliğinden çıkarıldı.");
                 return 0;
-            }
-
-            case ["list-backups"]:
-            {
-                var files = Backups.List(dir);
-                output.WriteLine($"Yedek klasörü: {dir}");
-                if (files.Count == 0) output.WriteLine("Henüz yedek yok.");
-                foreach (var f in files)
-                    output.WriteLine($"  {f.Name}  {f.CreatedAt.ToLocalTime():dd.MM.yyyy HH:mm}  {f.Size / 1024.0:0} KB");
-                return 0;
-            }
-
-            case ["restore-backup", var file]:
-            {
-                // Sadece dosya adı verildiyse yedek klasöründe ara.
-                var path = Path.IsPathRooted(file) || File.Exists(file) ? Path.GetFullPath(file) : Path.Combine(dir, file);
-                if (Backups.Validate(path) is { } error) return Error(output, error);
-                try
-                {
-                    var safety = await Backups.RestoreAsync(db, path, dir);
-                    if (safety is not null) output.WriteLine($"Mevcut veriler şuraya kopyalandı: {safety}");
-                    output.WriteLine($"Geri yüklendi: {path}");
-                    output.WriteLine("Uygulamayı yeniden başlatın. Eski bir yedekse şema güncellemesi açılışta otomatik yapılır.");
-                    return 0;
-                }
-                catch (IOException e)
-                {
-                    return Error(output, $"Veritabanı dosyası kullanımda; önce uygulamayı durdurun. ({e.Message})");
-                }
             }
 
             default:
                 output.WriteLine("""
                     Komutlar:
-                      reset-password <kullanıcı-adı>   Geçici şifre üretir (unutulan şifre için)
-                      backup                           Şimdi bir yedek alır
-                      list-backups                     Yedekleri listeler
-                      restore-backup <dosya>           Yedeği geri yükler (önce uygulamayı durdurun)
+                      reset-password <e-posta>                       Dükkan sahibine geçici şifre üretir
+                      reset-password <dükkan-kodu> <kullanıcı-adı>   Çalışana geçici şifre üretir
+                      platform-admin <e-posta> [--remove]            Platform yöneticisi yapar (ya da çıkarır)
                     """);
                 return args is ["help"] ? 0 : 1;
         }

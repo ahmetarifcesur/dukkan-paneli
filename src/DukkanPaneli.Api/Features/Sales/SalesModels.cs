@@ -20,7 +20,7 @@ public sealed record SaleDto(int Id, string No, DateOnly Date, DateTime CreatedA
     bool IsCancelled, DateTime? CancelledAt, string CancelReason, IEnumerable<SaleLineDto> Lines)
 {
     public static SaleDto From(Sale s, bool showCost) => new(
-        s.Id, Format.SaleNo(s.Id), s.Date, s.CreatedAt, s.CreatedBy, s.PaymentType, s.Customer, s.Gross, s.Discount, s.Total, s.VatTotal,
+        s.Id, Format.SaleNo(s.Number), s.Date, s.CreatedAt, s.CreatedBy, s.PaymentType, s.Customer, s.Gross, s.Discount, s.Total, s.VatTotal,
         showCost ? s.CostTotal : null, s.Note, s.IsCancelled, s.CancelledAt, s.CancelReason,
         s.Lines.OrderBy(l => l.Id).Select(l => new SaleLineDto(l.Id, l.ProductId, l.ProductName, l.Unit, l.Quantity, l.UnitPrice,
             l.VatRate, l.LineTotal, MoneyMath.VatOf(l.LineTotal, l.VatRate))));

@@ -1,7 +1,10 @@
+using System.Text.Json.Serialization;
+
 namespace DukkanPaneli.Api.Data;
 
-public class CalendarEvent
+public class CalendarEvent : IShopOwned
 {
+    [JsonIgnore] public int ShopId { get; set; }
     /// <summary>Geçerli etkinlik türleri (arayüzdeki renkler bu kodlara göre seçilir).</summary>
     public static readonly IReadOnlySet<string> Types = new HashSet<string> { "odeme", "teslimat", "toplanti", "kampanya", "diger" };
 

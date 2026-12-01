@@ -94,10 +94,11 @@ public sealed class SaleService(AppDb db)
                 Note = $"{sale.Lines.Count} kalem · {Format.Label(r.PaymentType)}", CreatedAt = DateTime.UtcNow, CreatedBy = actor.Name, Sale = sale,
             });
 
-        var log = await db.SaveAuditedAsync(actor, "sale.create",
-            () => $"Satış {Format.SaleNo(sale.Id)}: {sale.Lines.Count} kalem, {Format.Money(sale.Total)} " +
-                  $"({Format.Label(sale.PaymentType)}{(customer.Length > 0 ? " · " + customer : "")})");
-        return OpResult.Ok(log, new { saleId = sale.Id, no = Format.SaleNo(sale.Id) });
+        string Summary() => $"Satış {Format.SaleNo(sale.Number)}: {sale.Lines.Count} kalem, {Format.Money(sale.Total)} " +
+                            $"({Format.Label(sale.PaymentType)}{(customer.Length > 0 ? " · " + customer : "")})";
+        sale.Number = await NextNumberAsync();
+        var log = await db.SaveAuditedAsync(actor, "sale.create", Summary);
+        return OpResult.Ok(log, new { saleId = sale.Id, no = Format.SaleNo(sale.Number) });
     }
 
     /// <summary>
@@ -135,7 +136,7 @@ public sealed class SaleService(AppDb db)
             else db.CashEntries.Add(new CashEntry
             {
                 Type = CashType.Expense, Amount = income.Amount, Category = "Satış iadesi", Date = today,
-                Note = $"{Format.SaleNo(sale.Id)} iadesi", CreatedAt = DateTime.UtcNow, CreatedBy = actor.Name, SaleId = sale.Id,
+                Note = $"{Format.SaleNo(sale.Number)} iadesi", CreatedAt = DateTime.UtcNow, CreatedBy = actor.Name, SaleId = sale.Id,
             });
         }
         if (debt is not null) db.Debts.Remove(debt);
@@ -145,7 +146,7 @@ public sealed class SaleService(AppDb db)
         sale.CancelReason = reason;
 
         var log = await db.SaveAuditedAsync(actor, "sale.cancel",
-            () => $"Satış iptal edildi: {Format.SaleNo(sale.Id)} ({Format.Money(sale.Total)}){(reason.Length > 0 ? " — " + reason : "")}");
+            () => $"Satış iptal edildi: {Format.SaleNo(sale.Number)} ({Format.Money(sale.Total)}){(reason.Length > 0 ? " — " + reason : "")}");
         return OpResult.Ok(log);
     }
 
@@ -163,4 +164,13 @@ public sealed class SaleService(AppDb db)
         var s = await db.Sales.AsNoTracking().Include(x => x.Lines).FirstOrDefaultAsync(x => x.Id == id);
         return s is null ? null : SaleDto.From(s, showCost);
     }
+
+    /// <summary>
+    /// Bu dükkanın bir sonraki fiş numarası. Sayaç tek bir UPDATE ile artırılır: PostgreSQL satırı kilitler, aynı anda
+    /// iki kasada yapılan satış aynı numarayı alamaz. Satış sonradan kaydedilemezse numara boş kalır (tekrar verilmez).
+    /// </summary>
+    private async Task<int> NextNumberAsync() =>
+        (await db.Database.SqlQuery<int>(
+            $"""UPDATE "Shops" SET "LastSaleNumber" = "LastSaleNumber" + 1 WHERE "Id" = {db.ShopId} RETURNING "LastSaleNumber" AS "Value" """)
+            .ToListAsync()).Single();
 }

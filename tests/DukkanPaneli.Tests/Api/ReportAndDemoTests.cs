@@ -1,3 +1,4 @@
+using System.Net;
 using DukkanPaneli.Tests.Support;
 
 namespace DukkanPaneli.Tests.Api;
@@ -24,7 +25,7 @@ public class ReportAndDemoTests : ApiTestBase
     }
 
     [Fact]
-    public async Task Rapor_excel_ve_yedek_uretilir()
+    public async Task Rapor_ve_excel_uretilir()
     {
         await SetupOwner(demo: true);
         var rep = await Ok(Get("/api/reports"));
@@ -38,8 +39,7 @@ public class ReportAndDemoTests : ApiTestBase
         var bytes = await excel.Content.ReadAsByteArrayAsync();
         Assert.Equal("PK"u8.ToArray(), bytes[..2]); // .xlsx aslında bir zip dosyasıdır
 
-        var backup = await Http.GetAsync("/api/admin/backup");
-        Assert.True(backup.IsSuccessStatusCode);
-        Assert.StartsWith("SQLite format 3", System.Text.Encoding.ASCII.GetString(await backup.Content.ReadAsByteArrayAsync(), 0, 15));
+        // Uygulama içi veritabanı yedeği kalktı (yedek sunucu düzeyinde, pg_dump); dükkan verisini Excel'le indirir.
+        Assert.Equal(HttpStatusCode.NotFound, (await Http.GetAsync("/api/admin/backup")).StatusCode);
     }
 }

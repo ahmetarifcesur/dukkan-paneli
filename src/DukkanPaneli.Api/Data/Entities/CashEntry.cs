@@ -3,8 +3,9 @@ using System.Text.Json.Serialization;
 namespace DukkanPaneli.Api.Data;
 
 /// <summary>Kasaya giren (gelir) ya da çıkan (gider) para. Nakit esası: para el değiştirdiğinde yazılır.</summary>
-public class CashEntry
+public class CashEntry : IShopOwned
 {
+    [JsonIgnore] public int ShopId { get; set; }
     public int Id { get; set; }
     public CashType Type { get; set; }
     public decimal Amount { get; set; }
