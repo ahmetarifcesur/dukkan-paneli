@@ -116,7 +116,6 @@ const ui = {
   cashFrom: '', // eldeki gelir-gider penceresinin genişletildiği en eski tarih (boşsa sunucu varsayılanı)
   hist: { from: '', to: '', user: '', q: '', page: 1, open: {} },
   notifs: [],
-  chat: [], chatBusy: false, // asistan sohbeti (sadece bu sekmede tutulur)
 };
 const saveCart = () => store.set(CART_KEY, ui.cart);
 
@@ -208,7 +207,6 @@ function perToolbar(k) {
 /* ---------- Görünümler ve yönlendirme ---------- */
 const VIEWS = {
   dashboard: { title: 'Genel Bakış', owner: true, render: () => renderDashboard() },
-  asistan: { title: 'Asistan', owner: true, render: () => renderAssistant() },
   satis: { title: 'Satış', render: () => renderPos() },
   satislar: { title: 'Satışlar & Fişler', render: () => renderSales() },
   finans: { title: 'Gelir & Gider', owner: true, render: () => renderFinance() },
