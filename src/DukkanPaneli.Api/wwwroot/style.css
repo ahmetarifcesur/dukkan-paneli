@@ -457,3 +457,14 @@ dialog.wide { width: min(900px, calc(100vw - 32px)); }
   .userbox { border-top: 0; padding: 0; }
   .userbox-text { display: none; }
 }
+
+/* ---------- Giriş sekmeleri, bağlantılar, deneme şeridi ---------- */
+.seg.block { display: flex; width: 100%; margin-bottom: 14px; }
+.seg.block button { flex: 1; }
+.auth-links { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: center; margin: 16px 0 0; font-size: 14px; }
+.link-btn { border: 0; background: none; padding: 0; color: var(--accent-strong); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.form-note { margin: 0; padding: 9px 11px; border-radius: 9px; background: var(--green-soft); color: var(--green); font-weight: 600; }
+.plan-banner { margin: 0 0 16px; padding: 10px 14px; border-radius: 10px; border-left: 3px solid var(--amber); background: var(--amber-soft); }
+.plan-banner.danger { border-left-color: var(--red); background: var(--red-soft); }
+.shop-code { display: inline-block; font-size: 16px; font-weight: 700; padding: 4px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); user-select: all; }
+.btn-row.nowrap { flex-wrap: nowrap; justify-content: flex-end; }

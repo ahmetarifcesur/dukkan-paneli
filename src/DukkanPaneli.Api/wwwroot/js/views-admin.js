@@ -284,7 +284,6 @@ async function renderStaff() {
 /* ----- Ayarlar ----- */
 async function renderSettings() {
   const owner = isOwner();
-  const backups = owner ? await api('GET', '/api/admin/backups') : null;
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
   const permText = { granted: 'Açık', denied: 'Engellendi (tarayıcı ayarlarından izin verin)', default: 'Kapalı', unsupported: 'Bu tarayıcı desteklemiyor' }[perm];
   return `
@@ -293,6 +292,7 @@ async function renderSettings() {
         <h3>Dükkan bilgileri</h3>
         <form id="settings-form" class="form-grid settings-form" novalidate>
           <label class="field full"><span>Dükkan adı</span><input name="shopName" value="${esc(state.settings.shopName)}" maxlength="60" required></label>
+          <div class="field full info"><span>Dükkan kodu</span><code class="shop-code">${esc(state.shop.code)}</code><small>Çalışanlarınız girişte "Çalışan" sekmesinde bu kodu, kendi kullanıcı adlarını ve şifrelerini yazar.</small></div>
           <label class="field"><span>Varsayılan KDV oranı (%)</span><select name="defaultVatRate">${VAT_RATES.map(r => `<option ${r === state.settings.defaultVatRate ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
           <p class="form-error full" hidden></p>
           <div class="form-actions full"><button class="btn primary" type="submit">Kaydet</button></div>
@@ -321,18 +321,59 @@ async function renderSettings() {
         <p class="muted note">Telefonda tarayıcı menüsünden "Ana ekrana ekle" diyerek paneli uygulama gibi kullanabilirsiniz. Bildirimler, panel açıkken veya arka planda çalışırken gelir.</p>
       </div>
       ${owner ? `<div class="card">
-        <h3>Yedekleme</h3>
-        ${backups.enabled
-          ? `<p class="muted">Sunucu her gün otomatik yedek alır; son ${num(backups.keep)} yedek saklanır.</p>
-            ${backups.files.length ? `<ul class="mini-list">${backups.files.slice(0, 5).map(f => `<li><span>${esc(f.name)}<small>${fmtTime(f.createdAt)}</small></span><b>${num(Math.max(1, Math.round(f.size / 1024)))} KB</b></li>`).join('')}</ul>` : '<p class="muted">Henüz otomatik yedek yok; ilki bir saat içinde alınır.</p>'}`
-          : '<p class="muted"><b>Otomatik yedek kapalı</b> (Backup:Enabled ayarı).</p>'}
-        <p class="muted note">Yedekler sunucuda <code>${esc(backups.directory)}</code> klasöründedir. Geri yüklemek için uygulamayı durdurup sunucuda <code>dotnet run --project src/DukkanPaneli.Api -- restore-backup &lt;dosya&gt;</code> çalıştırın. Bilgisayar bozulursa diye yedeği ayrıca indirip başka bir yerde saklayın.</p>
-        <div class="btn-row"><a class="btn" href="/api/admin/backup" download>Şimdi yedek indir (.db)</a><a class="btn" href="/api/reports/excel?from=2000-01-01&to=2100-12-31" download>Tüm veriyi Excel'e aktar</a></div>
+        <h3>Üyelik</h3>
+        ${planText(state.shop)}
+      </div>
+      <div class="card">
+        <h3>Verilerinizi indirin</h3>
+        <p class="muted">Bütün satış, stok, gelir-gider ve borç kayıtlarınızı Excel dosyası olarak indirip kendiniz de saklayabilirsiniz. Üyeliğiniz bitse bile bu düğme çalışır.</p>
+        <div class="btn-row"><a class="btn" href="/api/reports/excel?from=2000-01-01&to=2100-12-31" download>Tüm veriyi Excel'e aktar</a></div>
       </div>
       <div class="card">
         <h3>Veri</h3>
-        <p class="muted">Örnek veri yükleme ve tüm verileri silme geri alınamaz (kullanıcı hesapları korunur). Önce yedek almanız önerilir.</p>
+        <p class="muted">Örnek veri yükleme ve tüm verileri silme geri alınamaz (kullanıcı hesapları korunur). Önce Excel'e aktarmanız önerilir.</p>
         <div class="btn-row"><button class="btn" data-action="reset-demo">Örnek verileri yükle</button><button class="btn danger-soft" data-action="clear-all">Tüm verileri sil</button></div>
       </div>` : ''}
     </div>`;
+}
+
+/** Ayarlar > Üyelik kartının metni. */
+function planText(shop) {
+  const day = iso => fmtDate(iso.slice(0, 10));
+  const subActive = shop.subscriptionEndsAt && new Date(shop.subscriptionEndsAt) > new Date();
+  if (shop.readOnly) return `<p><span class="pill danger">Salt okunur</span></p><p class="muted">${shop.subscriptionEndsAt ? 'Aboneliğiniz' : 'Ücretsiz deneme süreniz'} ${day(shop.subscriptionEndsAt || shop.trialEndsAt)} tarihinde bitti. Verileriniz silinmedi; görüntüleyebilir ve Excel'e aktarabilirsiniz.</p>`;
+  if (subActive) return `<p><span class="pill ok">Abone</span></p><p class="muted">Aboneliğiniz ${day(shop.subscriptionEndsAt)} tarihine kadar geçerli.</p>`;
+  return `<p><span class="pill warn">Ücretsiz deneme</span></p><p class="muted">Deneme süreniz ${day(shop.trialEndsAt)} tarihinde bitiyor. Süre bitince verileriniz silinmez; panel salt okunur olur.</p>`;
+}
+
+/* ----- Dükkanlar (yalnız platform yöneticisi) ----- */
+async function renderPlatform() {
+  const shops = await api('GET', '/api/platform/shops');
+  const open = shops.filter(s => s.isOpen);
+  const subscribed = shops.filter(s => s.subscriptionEndsAt && new Date(s.subscriptionEndsAt) > new Date());
+  const when = iso => (iso ? fmtDate(iso.slice(0, 10)) : '—');
+  return `
+    <div class="kpis">
+      ${kpi('Dükkan', num(shops.length), `${num(open.length)} açık · ${num(shops.length - open.length)} salt okunur`)}
+      ${kpi('Abone', num(subscribed.length), 'Aboneliği süren dükkan')}
+      ${kpi('Denemede', num(open.length - subscribed.length), 'Ücretsiz deneme süren dükkan')}
+    </div>
+    <div class="card flush"><div class="table-wrap"><table data-sort="platform">
+      <thead><tr><th>Dükkan</th><th>Sahip</th><th>Açılış</th><th>Deneme bitişi</th><th>Abonelik bitişi</th><th>Durum</th><th class="r">Kişi</th><th>Son işlem</th><th class="r">İşlem</th></tr></thead>
+      <tbody>${shops.map(s => `<tr>
+        <td data-v="${esc(s.name)}"><b>${esc(s.name)}</b><span class="sub">${esc(s.code)}</span></td>
+        <td>${esc(s.ownerEmail || '—')}</td>
+        <td data-v="${s.createdAt}">${when(s.createdAt)}</td>
+        <td data-v="${s.trialEndsAt}">${when(s.trialEndsAt)}</td>
+        <td data-v="${s.subscriptionEndsAt || ''}">${when(s.subscriptionEndsAt)}</td>
+        <td>${s.isOpen ? '<span class="pill ok">Açık</span>' : '<span class="pill danger">Salt okunur</span>'}</td>
+        <td class="r" data-v="${s.userCount}">${num(s.userCount)}</td>
+        <td data-v="${s.lastActivityAt || ''}">${s.lastActivityAt ? fmtTime(s.lastActivityAt) : '<span class="muted">Yok</span>'}</td>
+        <td class="r actions"><div class="btn-row nowrap">
+          <button class="btn sm" data-action="platform-trial" data-id="${s.id}" title="Deneme süresini 14 gün uzat">+14 gün</button>
+          <button class="btn sm" data-action="platform-sub-open" data-id="${s.id}" title="Aboneliği bugünden 30 gün aç">30 gün abone</button>
+          <button class="btn sm danger-soft" data-action="platform-sub-close" data-id="${s.id}" data-name="${esc(s.name)}" title="Aboneliği kapat (salt okunur)">Kapat</button>
+        </div></td>
+      </tr>`).join('')}</tbody></table></div></div>
+    <p class="muted note">Abonelik şimdilik buradan elle açılır; ödeme alma (iyzico) sonraki aşamada eklenecek. Kapatılan dükkanın verileri silinmez, panel salt okunur olur.</p>`;
 }

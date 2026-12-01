@@ -44,6 +44,23 @@ function showNotifications() {
 /* ---------- Eylemler ---------- */
 const actions = {
   'retry-boot': () => boot(),
+  'login-tab': ds => showLogin('', ds.mode),
+  'show-login': () => { history.replaceState(null, '', location.pathname); showLogin(''); },
+  'show-register': () => showRegister(),
+  'show-forgot': () => showForgot(),
+  'platform-trial': safe(async ds => {
+    await api('POST', `/api/platform/shops/${ds.id}/extend-trial`, { days: 14 });
+    toast('Deneme süresi 14 gün uzatıldı'); await reload(); render(); // kendi dükkanıysa şerit de güncellensin
+  }),
+  'platform-sub-open': safe(async ds => {
+    const until = new Date(); until.setDate(until.getDate() + 30);
+    await api('POST', `/api/platform/shops/${ds.id}/subscription`, { until: until.toISOString() });
+    toast('Abonelik 30 gün açıldı'); await reload(); render();
+  }),
+  'platform-sub-close': ds => confirmDialog(`${ds.name} dükkanının aboneliği kapatılsın mı? Dükkan hemen salt okunur olur (veriler silinmez).`, async () => {
+    await api('POST', `/api/platform/shops/${ds.id}/subscription`, { until: null });
+    toast('Abonelik kapatıldı'); await reload(); render();
+  }, 'Kapat'),
   'close-modal': () => $('#modal').close(),
   'close-modal-link': (ds, el) => { $('#modal').close(); location.hash = el.getAttribute('href'); },
   'confirm-no': () => { confirmCb = null; $('#confirm').close(); },
@@ -64,9 +81,8 @@ const actions = {
   'logout': safe(async () => {
     await api('POST', '/api/auth/logout');
     clearInterval(notifTimer);
-    const shop = state?.settings?.shopName;
-    state = null; currentView = null;
-    showLogin('', shop);
+    state = null; session = null; currentView = null;
+    showLogin('');
   }),
   'undo': ds => undo(Number(ds.id)),
   'show-notifications': () => showNotifications(),
@@ -201,7 +217,7 @@ const actions = {
   'add-user': () => userForm(),
   'edit-user': ds => { const u = (ui.users || []).find(x => x.id === Number(ds.id)); if (u) userForm(u); },
   'reset-demo': () => confirmDialog('Mevcut tüm işletme verileri silinip örnek veriler yüklensin mi? Bu işlem geri alınamaz.', () => mutate('POST', '/api/admin/demo'), 'Yükle'),
-  'clear-all': () => confirmDialog('TÜM işletme verileri kalıcı olarak silinsin mi? Bu işlem geri alınamaz; önce yedek almanız önerilir.', () => mutate('POST', '/api/admin/clear')),
+  'clear-all': () => confirmDialog("TÜM işletme verileri kalıcı olarak silinsin mi? Bu işlem geri alınamaz; önce Excel'e aktarmanız önerilir.", () => mutate('POST', '/api/admin/clear')),
 };
 
 /* ---------- Olay dinleyicileri ---------- */
@@ -259,19 +275,33 @@ document.addEventListener('change', e => {
 const formError = (form, msg) => { const p = form.querySelector('.form-error'); p.textContent = msg; p.hidden = !msg; };
 document.addEventListener('submit', async e => {
   const f = e.target;
-  if (!['login-form', 'setup-form', 'settings-form', 'password-form'].includes(f.id)) return;
+  if (!['login-form', 'register-form', 'forgot-form', 'reset-form', 'settings-form', 'password-form'].includes(f.id)) return;
   e.preventDefault();
   const v = Object.fromEntries(new FormData(f));
   const btn = f.querySelector('button[type=submit]');
   btn.disabled = true;
   try {
     if (f.id === 'login-form') {
-      await api('POST', '/api/auth/login', { userName: v.userName, password: v.password });
+      if (f.dataset.mode === 'owner') {
+        await api('POST', '/api/auth/login', { email: v.email, password: v.password });
+      } else {
+        await api('POST', '/api/auth/login', { shopCode: v.shopCode, userName: v.userName, password: v.password });
+        store.set(SHOP_CODE_KEY, v.shopCode.trim().toLowerCase());
+      }
       await enterApp(true);
-    } else if (f.id === 'setup-form') {
+    } else if (f.id === 'register-form') {
       if (v.password !== v.password2) return formError(f, 'Şifreler eşleşmiyor.');
-      await api('POST', '/api/auth/setup', { shopName: v.shopName, displayName: v.displayName, userName: v.userName, password: v.password, loadDemo: f.elements.loadDemo.checked, setupToken: v.setupToken || null });
+      await api('POST', '/api/auth/register', { shopName: v.shopName, displayName: v.displayName, email: v.email, password: v.password, loadDemo: f.elements.loadDemo.checked });
       await enterApp(true);
+    } else if (f.id === 'forgot-form') {
+      const r = await api('POST', '/api/auth/forgot-password', { email: v.email });
+      formError(f, '');
+      const note = f.querySelector('.form-note'); note.textContent = r.message; note.hidden = false;
+    } else if (f.id === 'reset-form') {
+      if (v.password !== v.password2) return formError(f, 'Şifreler eşleşmiyor.');
+      await api('POST', '/api/auth/reset-password', { token: f.dataset.token, password: v.password });
+      history.replaceState(null, '', location.pathname); // bağlantıdaki belirteç adres çubuğunda kalmasın
+      showLogin('', 'owner', 'Şifreniz değişti. Yeni şifrenizle giriş yapın.');
     } else if (f.id === 'settings-form') {
       await mutate('PUT', '/api/settings', { shopName: v.shopName, defaultVatRate: Number(v.defaultVatRate) });
     } else if (f.id === 'password-form') {

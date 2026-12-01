@@ -2,13 +2,14 @@
 
 /* =========================================================
    Dükkan Paneli — istemci
-   Veriler sunucudaki SQLite veritabanında tutulur; bu dosya ASP.NET Core API'yi çağırır.
+   Veriler sunucudaki PostgreSQL veritabanında, dükkan başına ayrı tutulur; bu dosya ASP.NET Core API'yi çağırır.
    ========================================================= */
 
 /* ---------- Yardımcılar ---------- */
 const THEME_KEY = 'dukkanPaneli.theme';
 const CART_KEY = 'dukkanPaneli.cart';
 const SEEN_KEY = 'dukkanPaneli.seenNotifications';
+const SHOP_CODE_KEY = 'dukkanPaneli.shopCode'; // çalışan girişinde dükkan kodu bu cihazda hatırlansın
 const $ = (s, r = document) => r.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
 // toISOString() UTC'ye çevirdiği için Türkiye saatinde bir önceki günü verebilir; yerel tarih kullanıyoruz.
@@ -95,7 +96,10 @@ async function api(method, url, body) {
 /* ---------- Durum ---------- */
 let state = null;
 let currentView = null;
+/** /api/auth/status yanıtı: oturumdaki kullanıcı, dükkan ve platform yöneticisi olup olmadığı. */
+let session = null;
 const isOwner = () => state?.me?.role === 'Sahip';
+const isPlatformAdmin = () => !!session?.isPlatformAdmin;
 
 async function reload() {
   // Sunucu varsayılan olarak son 12 ayın gelir-giderini gönderir; daha eski bir dönem açıldıysa (ui.cashFrom) onu da ister.
@@ -219,12 +223,13 @@ const VIEWS = {
   gecmis: { title: 'İşlem Geçmişi', owner: true, render: () => renderHistory() },
   calisanlar: { title: 'Çalışanlar', owner: true, render: () => renderStaff() },
   ayarlar: { title: 'Ayarlar', render: () => renderSettings() },
+  dukkanlar: { title: 'Dükkanlar', platform: true, render: () => renderPlatform() },
 };
 
 function route() {
   if (!state) return;
   let v = location.hash.replace('#', '');
-  if (!VIEWS[v] || (VIEWS[v].owner && !isOwner())) {
+  if (!VIEWS[v] || (VIEWS[v].owner && !isOwner()) || (VIEWS[v].platform && !isPlatformAdmin())) {
     v = isOwner() ? 'dashboard' : 'satis';
     history.replaceState(null, '', '#' + v);
   }
@@ -247,12 +252,13 @@ async function render() {
   $('#user-role').textContent = isOwner() ? 'Sahip' : 'Çalışan';
   document.title = `${v.title} · ${state.settings.shopName}`;
   document.querySelectorAll('.nav a').forEach(a => {
-    a.hidden = a.hasAttribute('data-owner') && !isOwner();
+    a.hidden = (a.hasAttribute('data-owner') && !isOwner()) || (a.hasAttribute('data-platform') && !isPlatformAdmin());
     const on = a.dataset.view === currentView;
     a.classList.toggle('active', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   updateBadges();
+  updatePlanBanner();
   let out;
   try { out = v.render(); } catch (e) { console.error(e); out = emptyState('Bu ekran yüklenirken hata oluştu: ' + e.message); }
   if (out instanceof Promise) {
@@ -268,6 +274,28 @@ async function render() {
     el.innerHTML = out;
     el.dataset.view = currentView;
   }
+}
+
+/** Deneme/abonelik şeridi: süre bittiyse (salt okunur) ya da bitmesine 7 gün ya da daha az kaldıysa görünür. */
+function updatePlanBanner() {
+  const b = $('#plan-banner');
+  const s = state?.shop;
+  if (!b || !s) return;
+  const daysLeft = iso => Math.ceil((new Date(iso) - new Date()) / 86400000);
+  const subLeft = s.subscriptionEndsAt ? daysLeft(s.subscriptionEndsAt) : 0;
+  let text = '', cls = 'warn';
+  if (s.readOnly) {
+    cls = 'danger';
+    text = `<b>Salt okunur.</b> ${s.subscriptionEndsAt ? 'Aboneliğiniz' : 'Deneme süreniz'} bitti. Verileriniz duruyor; görüntüleyebilir ve Ayarlar'dan Excel'e aktarabilirsiniz. Devam etmek için aboneliği başlatın.`;
+  } else if (subLeft > 0) {
+    if (subLeft <= 7) text = `Aboneliğinizin bitmesine <b>${subLeft} gün</b> var.`;
+  } else {
+    const left = daysLeft(s.trialEndsAt);
+    if (left <= 7) text = `Ücretsiz deneme sürenizin bitmesine <b>${left} gün</b> var (${fmtDate(s.trialEndsAt.slice(0, 10))}).`;
+  }
+  b.className = 'plan-banner ' + cls;
+  b.innerHTML = text;
+  b.hidden = !text;
 }
 
 function updateBadges() {
@@ -300,30 +328,66 @@ function showAuth(html) {
   a.innerHTML = `<div class="auth-card">${html}</div>`;
   a.querySelector('input')?.focus();
 }
-function showLogin(message, shopName) {
-  showAuth(`${LOGO}<h1>${esc(shopName || document.title.split(' · ').pop() || 'Dükkan Paneli')}</h1><p>Devam etmek için giriş yapın.</p>
-    <form id="login-form" class="form-grid" novalidate>
-      <label class="field full"><span>Kullanıcı adı</span><input name="userName" autocomplete="username" autocapitalize="none" required></label>
+/** Giriş: "Dükkan sahibi" (e-posta) ya da "Çalışan" (dükkan kodu + kullanıcı adı). notice: yeşil bilgi notu. */
+function showLogin(message, mode = ui.loginMode || 'owner', notice = '') {
+  ui.loginMode = mode;
+  const owner = mode === 'owner';
+  showAuth(`${LOGO}<h1>Dükkan Paneli</h1><p>Devam etmek için giriş yapın.</p>
+    <div class="seg block" role="tablist" aria-label="Giriş türü">
+      <button type="button" role="tab" aria-selected="${owner}" class="${owner ? 'on' : ''}" data-action="login-tab" data-mode="owner">Dükkan sahibi</button>
+      <button type="button" role="tab" aria-selected="${!owner}" class="${owner ? '' : 'on'}" data-action="login-tab" data-mode="staff">Çalışan</button>
+    </div>
+    <form id="login-form" data-mode="${mode}" class="form-grid" novalidate>
+      ${owner
+        ? '<label class="field full"><span>E-posta</span><input name="email" type="email" autocomplete="username" autocapitalize="none" required></label>'
+        : `<label class="field full"><span>Dükkan kodu</span><input name="shopCode" value="${esc(store.get(SHOP_CODE_KEY, ''))}" autocapitalize="none" autocomplete="organization" required placeholder="ör. merkez-sarkuteri"><small>Dükkan sahibinden öğrenin (Ayarlar'da yazar)</small></label>
+           <label class="field full"><span>Kullanıcı adı</span><input name="userName" autocomplete="username" autocapitalize="none" required></label>`}
       <label class="field full"><span>Şifre</span><input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="form-note full" ${notice ? '' : 'hidden'}>${esc(notice)}</p>
       <p class="form-error full" ${message ? '' : 'hidden'}>${esc(message || '')}</p>
       <button class="btn primary block full" type="submit">Giriş yap</button>
-    </form>`);
+    </form>
+    <p class="auth-links">${owner
+      ? '<button type="button" class="link-btn" data-action="show-forgot">Şifremi unuttum</button><button type="button" class="link-btn" data-action="show-register">Dükkanını aç — 14 gün ücretsiz</button>'
+      : '<span class="muted">Şifrenizi unuttuysanız dükkan sahibi Çalışanlar sayfasından sıfırlayabilir.</span>'}</p>`);
+  if (!owner && store.get(SHOP_CODE_KEY, '')) $('#login-form input[name=userName]').focus();
 }
-function showSetup(tokenRequired = false) {
-  showAuth(`${LOGO}<h1>Dükkan Paneli kurulumu</h1><p>İlk kez açılıyor. Dükkan sahibi hesabını oluşturun; çalışan hesaplarını sonra Ayarlar'dan ekleyebilirsiniz.</p>
-    <form id="setup-form" class="form-grid" novalidate>
+function showRegister() {
+  showAuth(`${LOGO}<h1>Dükkanını aç</h1><p>14 gün ücretsiz deneyin; kart bilgisi istenmez. Çalışan hesaplarını sonra ekleyebilirsiniz.</p>
+    <form id="register-form" class="form-grid" novalidate>
       <label class="field full"><span>Dükkan adı</span><input name="shopName" maxlength="60" required placeholder="ör. Merkez Şarküteri"></label>
       <label class="field full"><span>Adınız</span><input name="displayName" maxlength="60" autocomplete="name"></label>
-      <label class="field full"><span>Kullanıcı adı</span><input name="userName" maxlength="32" autocomplete="username" autocapitalize="none" required><small>Küçük harf, rakam, nokta, tire (3-32 karakter)</small></label>
+      <label class="field full"><span>E-posta</span><input name="email" type="email" maxlength="254" autocomplete="email" autocapitalize="none" required><small>Girişte ve şifre sıfırlamada kullanılır</small></label>
       <label class="field full"><span>Şifre</span><input name="password" type="password" autocomplete="new-password" required><small>En az 8 karakter</small></label>
       <label class="field full"><span>Şifre (tekrar)</span><input name="password2" type="password" autocomplete="new-password" required></label>
-      ${tokenRequired ? '<label class="field full"><span>Kurulum anahtarı</span><input name="setupToken" type="password" autocomplete="off" required><small>Sunucuda Setup__Token ile tanımlanan anahtar</small></label>' : ''}
-      <label class="field full check"><input type="checkbox" name="loadDemo" checked><span>Denemek için örnek verileri yükle</span></label>
+      <label class="field full check"><input type="checkbox" name="loadDemo"><span>Örnek verilerle başla (sonra Ayarlar'dan silebilirsiniz)</span></label>
       <p class="form-error full" hidden></p>
-      <button class="btn primary block full" type="submit">Kurulumu tamamla</button>
-    </form>`);
+      <button class="btn primary block full" type="submit">Dükkanı aç</button>
+    </form>
+    <p class="auth-links"><button type="button" class="link-btn" data-action="show-login">Zaten hesabım var — giriş yap</button></p>`);
+}
+function showForgot() {
+  showAuth(`${LOGO}<h1>Şifremi unuttum</h1><p>Kayıtlı e-posta adresinize, şifrenizi yenilemeniz için bir bağlantı göndereceğiz. Bağlantı 1 saat geçerlidir.</p>
+    <form id="forgot-form" class="form-grid" novalidate>
+      <label class="field full"><span>E-posta</span><input name="email" type="email" autocomplete="email" autocapitalize="none" required></label>
+      <p class="form-note full" hidden></p>
+      <p class="form-error full" hidden></p>
+      <button class="btn primary block full" type="submit">Bağlantı gönder</button>
+    </form>
+    <p class="auth-links"><button type="button" class="link-btn" data-action="show-login">Girişe dön</button></p>`);
+}
+function showReset(token) {
+  showAuth(`${LOGO}<h1>Yeni şifre belirleyin</h1><p>Şifre değişince açık olan bütün oturumlarınız kapanır.</p>
+    <form id="reset-form" data-token="${esc(token)}" class="form-grid" novalidate>
+      <label class="field full"><span>Yeni şifre</span><input name="password" type="password" autocomplete="new-password" required><small>En az 8 karakter</small></label>
+      <label class="field full"><span>Yeni şifre (tekrar)</span><input name="password2" type="password" autocomplete="new-password" required></label>
+      <p class="form-error full" hidden></p>
+      <button class="btn primary block full" type="submit">Şifreyi kaydet</button>
+    </form>
+    <p class="auth-links"><button type="button" class="link-btn" data-action="show-login">Girişe dön</button></p>`);
 }
 async function enterApp(goHome = false) {
+  session = await api('GET', '/api/auth/status');
   await reload();
   // Yeni girişte kullanıcının rolüne göre ana ekrana git; sayfa yenilemede bulunduğu ekranda kalsın.
   if (goHome) history.replaceState(null, '', '#' + (isOwner() ? 'dashboard' : 'satis'));
@@ -336,9 +400,11 @@ async function enterApp(goHome = false) {
 }
 async function boot() {
   try {
+    // E-postadaki şifre sıfırlama bağlantısı: /#sifre-sifirla?token=…
+    const reset = location.hash.match(/^#sifre-sifirla\?token=([A-Za-z0-9_-]+)$/);
+    if (reset) return showReset(reset[1]);
     const st = await api('GET', '/api/auth/status');
-    if (st.needsSetup) return showSetup(st.setupTokenRequired);
-    if (!st.user) return showLogin('', st.shopName);
+    if (!st.user) return showLogin('');
     await enterApp();
   } catch (e) {
     if (e.status !== 401) showAuth(`${LOGO}<h1>Bağlantı hatası</h1><p>${esc(e.message)}</p><button class="btn primary block" data-action="retry-boot">Tekrar dene</button>`);
