@@ -17,8 +17,9 @@ Tarayıcı (wwwroot/js)  ──HTTP/JSON──►  Uç nokta (Features/*/…Endp
                                        Servis (Features/*/…Service.cs)
                                             │  iş kurallarını uygular
                                             ▼
-                                       AppDb (EF Core) ──► SQLite (App_Data/dukkan.db)
+                                       AppDb (EF Core) ──► PostgreSQL (bütün dükkanlar tek veritabanında)
                                             │
+                                            ├─ her sorgu oturumdaki dükkana süzülür (AppDb.Shops.cs)
                                             └─ SaveAuditedAsync: değişikliği + geçmiş kaydını tek işlemde yazar
 ```
 
@@ -39,9 +40,10 @@ Bu ayrım sayesinde servisleri HTTP olmadan test edebiliyoruz (bkz. `tests/.../U
 3. **`Data/Entities/*.cs`**: Veri modeli. Önce `Product`, `Sale`, `StockMovement`, `CashEntry`, `Debt`.
 4. **`Data/AppDb.cs`**: Tablolar ve ilişkiler. Neden hiçbir ilişkide zincirleme silme (cascade) yok?
 5. **`Features/Sales/SaleService.cs` → `CreateAsync`**: Projenin kalbi. Aşağıdaki 3. bölümde adım adım anlatılıyor.
-6. **`Data/AppDb.Audit.cs`**: Geçmiş ve geri alma. En zor dosya, en sona bırakın.
-7. **`Infrastructure/AuthSetup.cs` + `SecurityMiddleware.cs`**: Giriş, roller ve güvenlik.
-8. **`tests/`**: Testleri okumak, kodun *ne yapması gerektiğini* anlamanın en hızlı yolu.
+6. **`Data/AppDb.Shops.cs`**: Çok dükkanlılık. Neden hiçbir serviste "WHERE ShopId = …" yazmıyoruz?
+7. **`Data/AppDb.Audit.cs`**: Geçmiş ve geri alma. En zor dosya, en sona bırakın.
+8. **`Infrastructure/AuthSetup.cs` + `SecurityMiddleware.cs` + `ReadOnlyGuard.cs`**: Giriş, roller, güvenlik, süresi biten dükkan.
+9. **`tests/`**: Testleri okumak, kodun *ne yapması gerektiğini* anlamanın en hızlı yolu. Önce `TenantIsolationTests`.
 
 ## 3. Bir isteğin yolculuğu: "Satışı tamamla" düğmesi
 
@@ -52,7 +54,8 @@ Bu ayrım sayesinde servisleri HTTP olmadan test edebiliyoruz (bkz. `tests/.../U
 2. **Ara katmanlar** (`Program.cs` sırasıyla):
    - `UseDukkanSecurity`: başlık kontrolü.
    - `UseAuthentication`: çerezden kullanıcıyı okur.
-   - `AuthSetup.ValidateSessionAsync`: hesap kapatıldıysa oturumu düşürür.
+   - `AuthSetup.ValidateSessionAsync`: hesap kapatıldıysa ya da çerezdeki dükkan kullanıcının dükkanı değilse oturumu düşürür.
+   - `UseShopReadOnlyGuard`: deneme/abonelik bittiyse değişiklik isteğini 402 ile durdurur.
 3. **Uç nokta**: `SalesEndpoints.cs` → `MapPost("/")`.
    - ASP.NET Core JSON'u `SaleRequest` kaydına çevirir. `"Nakit"` değeri, `Enums.cs`'teki `[JsonStringEnumMemberName]` sayesinde `PaymentType.Cash` olur.
    - `SaleService` nesnesini DI verir.
@@ -82,9 +85,24 @@ herhangi bir tarihteki stok hesaplanabiliyor (`StockService.ProductMovementsAsyn
 **Para için neden `decimal`?**
 `double` ikili tabanda çalışır: `0.1 + 0.2 = 0.30000000000000004`. Para hesaplarında kuruş kayması kabul edilemez.
 
-**SQLite'ta decimal neden tamsayı olarak saklanıyor?** (`Data/Converters.cs`)
-SQLite'ın decimal türü yok. EF Core onu metin olarak saklarsa `ORDER BY` ve `SUM` yanlış çalışır.
-×10000 ile `long` olarak saklıyoruz.
+**Bir dükkan başka dükkanın verisini nasıl göremiyor?** (`Data/AppDb.Shops.cs`, `Common/ShopContext.cs`)
+Bütün dükkanlar aynı tabloları paylaşır; dükkana ait her satırda `ShopId` var. Her sorguya elle
+`.Where(x => x.ShopId == …)` yazmak, bir gün bir yerde unutulur ve o gün başka dükkanın verisi görünür. Bu yüzden:
+- `ShopContext` isteğin dükkanını oturum çerezindeki `shop` claim'inden okur.
+- `AppDb` her `IShopOwned` türe **global query filter** ekler: `db.Products.ToListAsync()` kendiliğinden süzülür.
+  Dükkan belli değilse filtre `-1` ile karşılaştırır, yani hiçbir satır gelmez: hata "boş liste" olur, "sızıntı" değil.
+- `SaveChanges` öncesinde eklenen kayıtlara `ShopId` atanır; başka dükkanın kaydını değiştirme girişimi istisna fırlatır.
+- Filtreyi bilerek aşan az sayıda yer (giriş, kayıt, platform ekranı) `IgnoreQueryFilters()` yazar; aramak kolaydır.
+- `TenantIsolationTests` iki dükkan kurar ve A'nın B'nin kayıtlarına Id tahminiyle bile dokunamadığını kanıtlar.
+
+**Fiş numarası neden `Sale.Id` değil?**
+Id bütün dükkanlarda ortak sayaçtır; yeni açılan dükkanın ilk fişi `F-004213` olurdu ve diğer dükkanların ne kadar
+satış yaptığını ele verirdi. `Sale.Number` dükkan içinde 1'den başlar; `(ShopId, Number)` benzersizdir.
+Numara `MAX(Number)+1` ile değil, `Shop.LastSaleNumber` sayacını tek bir `UPDATE … RETURNING` ile artırarak alınır:
+geri alınan satışın numarası yeni satışa verilmez ve aynı anda iki kasa aynı numarayı alamaz.
+
+**Para veritabanında nasıl saklanıyor?**
+PostgreSQL `numeric(18,4)`: 4 ondalık basamakla tam sayısal tür. `SUM` ve `ORDER BY` doğru çalışır.
 
 **Neden exception yerine `OpResult`?**
 "Yetersiz stok" bir hata değil, beklenen bir durum. Exception, gerçekten beklenmeyen durumlar (veritabanı
@@ -127,13 +145,21 @@ Arayüz çalışana fiyat alanını göstermiyor, ama bu güvenlik değildir: he
 araçlarından API'ye istediği isteği gönderebilir. Bu yüzden "fiyatı sadece sahip değiştirir" kuralı sunucuda.
 Genel ilke: **istemciye asla güvenme**; arayüzdeki kontroller sadece kullanım kolaylığı içindir.
 
-**Arka plan servisi ve bakım komutları** (`AutoBackupService`, `Infrastructure/Commands.cs`)
-- `BackgroundService`, uygulama açıkken arka planda çalışan bir döngüdür. Burada saatte bir "bugünün yedeği
-  var mı?" diye bakıyor, yoksa `VACUUM INTO` ile tutarlı bir kopya alıyor ve eski yedekleri siliyor.
-- Şifre sıfırlama ve geri yükleme web'den yapılamaz: sunucuya erişimi olan kişi `dotnet run -- <komut>` ile
-  çalıştırır. `Program.cs`, ilk argüman bir komutsa web sunucusunu hiç başlatmadan komutu çalıştırıp çıkar.
-- Geri yükleme önce dosyanın sağlam bir veritabanı olduğunu kontrol eder (`PRAGMA integrity_check`), mevcut
-  veriyi kopyalar, sonra değiştirir. Silinen veriyi geri getirmenin yolunu açık bırakmak, iyi bir alışkanlıktır.
+**"Şifremi unuttum" nasıl güvenli?** (`Features/Auth/PasswordResetService.cs`)
+- Kayıtlı olsun olmasın her e-postaya aynı yanıt: bu ekrandan hangi e-postaların kayıtlı olduğu öğrenilemez.
+- Belirteç 32 rastgele bayt; veritabanında yalnızca SHA-256 özeti durur. Veritabanı sızsa bile bağlantılar kullanılamaz.
+- 1 saat geçerli, tek kullanımlık; yeni istek eskisini geçersiz kılar; şifre değişince açık oturumlar kapanır.
+- E-posta `IEmailSender` arayüzünün arkasında: geliştirmede dosyaya, yayında SMTP ile. Testler bellekteki bir
+  sahte göndericiyle bağlantıyı okur (`CapturingEmailSender`).
+
+**Süresi biten dükkan** (`Infrastructure/ReadOnlyGuard.cs`)
+Kural servislere dağılmasın diye tek ara katmanda: oturum açık, istek GET değil ve dükkan kapalıysa `402`.
+Veri silinmez; okumak ve Excel'e aktarmak açık kalır.
+
+**Bakım komutları** (`Infrastructure/Commands.cs`)
+Şifre sıfırlama web'den de yapılabilir (e-postayla), ama sunucuya erişimi olan kişi `dotnet run -- reset-password …`
+ile de yapabilir. `Program.cs`, ilk argüman bir komutsa web sunucusunu hiç başlatmadan komutu çalıştırıp çıkar.
+Veritabanı yedeği uygulamanın değil sunucunun işidir (`pg_dump`, bkz. `docs/YEDEKLEME.md`).
 
 ## 5. Sık kullanılan komutlar
 
@@ -144,7 +170,7 @@ dotnet test --filter "FullyQualifiedName~Unit"                           # sadec
 dotnet tool restore                                                      # dotnet-ef aracını kur (ilk sefer)
 dotnet ef migrations add YeniAlan --project src/DukkanPaneli.Api -o Data/Migrations   # şema değişikliği
 dotnet ef migrations list --project src/DukkanPaneli.Api                 # migration listesi
-dotnet run --project src/DukkanPaneli.Api -- help                       # bakım komutları (yedek, şifre sıfırlama)
+dotnet run --project src/DukkanPaneli.Api -- help                       # bakım komutları (şifre sıfırlama)
 ```
 
 ## 6. Alıştırmalar (kolaydan zora)
@@ -180,14 +206,17 @@ Her alıştırmadan sonra `dotnet test` çalıştırın ve **ayrı bir commit** 
 ## 7. Mülakatta sorulabilecekler
 
 - "Bir satış sırasında elektrik kesilirse ne olur?" → Transaction: ya hepsi kaydedilir ya hiçbiri.
-- "İki kasiyer aynı anda son ürünü satarsa?" → Şu an SQLite yazmaları sıraya koyar. Ama iki istek de
-  stoğu aynı anda okursa ikisi de geçebilir. Çözüm: `Product`'a bir eşzamanlılık belirteci (concurrency token)
-  eklemek. Bu, bilinen bir sınır ve iyi bir geliştirme konusu.
-- "Neden SQLite?" → Tek dükkan, tek sunucu, kurulum gerektirmez, yedeği tek dosya. Büyürse EF Core sayesinde
-  PostgreSQL'e geçmek için çoğunlukla bağlantı satırını değiştirmek yeter.
-- "Kullanıcı şifresini unutursa?" → Web'den sıfırlama yok (e-posta altyapısı yok, saldırı yüzeyi de olurdu).
-  Sunucuda `reset-password` komutu geçici şifre üretir ve kullanıcının açık oturumlarını kapatır.
-- "Veri kaybına karşı ne yaptınız?" → Günlük otomatik yedek (`VACUUM INTO`), son 14 gün saklanıyor; geri yükleme
-  komutu önce dosyayı doğruluyor ve mevcut veriyi kopyalıyor. Eksik: yedekler aynı diskte, başka yere kopyalanmalı.
+- "İki kasiyer aynı anda son ürünü satarsa?" → İki istek de stoğu aynı anda okursa ikisi de geçebilir. Çözüm:
+  `Product`'a bir eşzamanlılık belirteci (concurrency token) eklemek. Bu, bilinen bir sınır ve iyi bir geliştirme konusu.
+  (Fiş numarası çakışması ise benzersiz dizin + bir kez yeniden deneme ile çözülüyor: `SaleService.CreateAsync`.)
+- "Çok kiracılı (multi-tenant) yapıyı nasıl kurdunuz?" → Paylaşımlı veritabanı + `ShopId` + EF Core global query
+  filter. Alternatifler: her dükkana ayrı veritabanı (yalıtım güçlü ama yüzlerce veritabanına migration ve yedek zor),
+  her dükkana ayrı şema. Küçük dükkanlar için paylaşımlı tablo en ucuzu; riski (unutulan filtre) "dükkan yoksa
+  boş" varsayılanı ve sızıntı testleriyle karşılıyoruz.
+- "Neden SQLite'tan PostgreSQL'e geçtiniz?" → Tek dükkanlık masaüstü uygulamasından çok dükkanlı web sitesine
+  geçildi: eşzamanlı yazma, sunucu düzeyinde yedek (`pg_dump`) ve gerçek `numeric` türü gerekti.
+- "Kullanıcı şifresini unutursa?" → Sahip e-postasına tek kullanımlık, 1 saatlik bağlantı; çalışanınkini sahip sıfırlar.
+- "Veri kaybına karşı ne yaptınız?" → Sunucuda günlük `pg_dump`, başka bir yere kopya, ayda bir geri yükleme denemesi
+  (docs/YEDEKLEME.md). Dükkan sahibi ayrıca verisini Excel'e aktarabilir.
 - "Testleriniz neyi kapsıyor, neyi kapsamıyor?" → Backend iş kuralları ve yetkiler kapsanıyor.
   Arayüz (JavaScript) için otomatik test yok.
