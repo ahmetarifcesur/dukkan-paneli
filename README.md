@@ -20,7 +20,7 @@ siteden kendi hesabını açar (14 gün ücretsiz deneme); bütün dükkanlar ay
 
 - **Backend:** C#, ASP.NET Core 10 Minimal API, Entity Framework Core 10 (migrations), PostgreSQL 17 (Npgsql)
 - **Frontend:** HTML, CSS ve kütüphanesiz JavaScript; telefona kurulabilen PWA
-- **Test:** xUnit, 109 test (entegrasyon: `WebApplicationFactory` + her test için geçici PostgreSQL veritabanı; dükkanlar arası sızıntı testleri dahil)
+- **Test:** xUnit, 144 test (entegrasyon: `WebApplicationFactory` + her test için geçici PostgreSQL veritabanı; dükkanlar arası sızıntı testleri dahil)
 - **CI:** GitHub Actions; her push'ta derleme (uyarılar hata sayılır) ve testler çalışır
 
 ## Çalıştırma
@@ -98,6 +98,7 @@ tests/DukkanPaneli.Tests/
 |---|---|
 | Genel Bakış | Bu ayki ve geçen ayki kazanç, bugünkü satış, borç-alacak, stok değeri, 6 aylık grafik; geciken ödeme, kritik stok ve bugünkü etkinlik uyarıları |
 | Satış | Dokunmatik ürün kartları, sepet, indirim, KDV dahil toplam, nakit / kart / veresiye, yazdırılabilir fiş |
+| Veresiye Defteri | Müşteri kartları (telefon, borç sınırı), yürüyen bakiye, tahsilat (kasaya gelir), hesap dökümü ve yazdırma, WhatsApp'la hatırlatma bağlantısı, sınır aşımı uyarısı, 30/60/90 gün ödemeyen bildirimi |
 | Satışlar & Fişler | Gün, ay, yıl ya da tarih aralığına göre satış listesi, fiş tekrar yazdırma, satış iptali (stok geri gelir) |
 | Gelir & Gider | Dönem seçimi, KDV'li gider girişi, CSV. Satıştan ve ödemeden otomatik oluşan kayıtlar kilitlidir |
 | Ürünler & Stok | Kapasite doluluğu, kritik stok, stok girişi (peşin ya da tedarikçiye vadeli), fire / iade / sayım / düzeltme |
@@ -127,7 +128,9 @@ tests/DukkanPaneli.Tests/
 ### Roller
 
 - **Sahip:** her şeyi görür ve yapar.
-- **Çalışan:** satış, stok girişi ve düzeltme, takvim, fişler.
+- **Çalışan:** satış, stok girişi ve düzeltme, takvim, fişler, müşteri ekleme.
+  - Çalışan başına yetkiler (Çalışanlar sayfasında kutucuklar): veresiye yazabilir, tahsilat alabilir,
+    müşterilerin borcunu ve dökümünü görebilir, sınırı aşan müşteriye veresiye verebilir. Yeni çalışanda ilk ikisi açık.
   - Göremez: gelir-gider, borçlar, raporlar, maliyetler, geçmiş, kullanıcı yönetimi.
   - Yapamaz: geçmiş tarihe satış girmek, satış iptal etmek.
   - Bu kurallar **sunucuda** uygulanır; arayüzde gizlemek tek başına yeterli sayılmaz.

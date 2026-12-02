@@ -95,6 +95,18 @@ Bütün dükkanlar aynı tabloları paylaşır; dükkana ait her satırda `ShopI
 - Filtreyi bilerek aşan az sayıda yer (giriş, kayıt, platform ekranı) `IgnoreQueryFilters()` yazar; aramak kolaydır.
 - `TenantIsolationTests` iki dükkan kurar ve A'nın B'nin kayıtlarına Id tahminiyle bile dokunamadığını kanıtlar.
 
+**Veresiye defteri nasıl tutuluyor?** (`Features/Customers`, `Data/Entities/Customer.cs`)
+Müşterinin bakiyesi bir sütun değil, `CustomerEntry` hareketlerinin toplamıdır: alışveriş (+), ödeme (−), satış iptali (−),
+düzeltme ve devir. Stoktaki "stok = hareketlerin toplamı" kuralının aynısı. Satış iptal edilince hareket silinmez,
+ters kayıt düşülür; döküm geçmişi bozulmaz. Tahsilat aynı işlemde kasaya "Tahsilat" geliri yazar ve o kasa kaydı
+elle silinemez (bağlı kayıt). Hesap dökümü bu hareketlerin tarih sırasıyla yürüyen toplamıdır.
+
+**Çalışan yetkileri neden bayrak (flags) enum?** (`Data/Entities/StaffPermissions.cs`, `Actor.Can`)
+Dört evet/hayır yetkisi tek bir sayıda bit olarak tutulur (`CreditSale = 1, CollectPayment = 2, …`); oturum
+çerezine de tek sayı olarak yazılır. `actor.Can(StaffPermissions.CollectPayment)` sahip için hep doğrudur. Yetki
+değişince `SecurityStamp` yenilenir, yani eski yetkiyle açılmış oturum hemen düşer. Kontroller serviste: arayüz
+düğmeyi gizlese de API doğrudan çağrılırsa 403 döner.
+
 **Fiş numarası neden `Sale.Id` değil?**
 Id bütün dükkanlarda ortak sayaçtır; yeni açılan dükkanın ilk fişi `F-004213` olurdu ve diğer dükkanların ne kadar
 satış yaptığını ele verirdi. `Sale.Number` dükkan içinde 1'den başlar; `(ShopId, Number)` benzersizdir.
