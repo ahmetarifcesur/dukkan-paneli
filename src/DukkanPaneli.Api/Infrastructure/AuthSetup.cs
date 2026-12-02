@@ -78,7 +78,7 @@ public static class AuthSetup
 
     /// <summary>
     /// Her istekte çalışır: kullanıcı devre dışı bırakıldıysa ya da şifresi/rolü değiştiyse
-    /// (SecurityStamp yenilendiyse) ya da çerezdeki dükkan kullanıcının dükkanı değilse oturum hemen kapanır.
+    /// (SecurityStamp yenilendiyse) ya da çerezdeki dükkan/yetkiler veritabanındakiyle aynı değilse oturum hemen kapanır.
     /// </summary>
     private static async Task ValidateSessionAsync(CookieValidatePrincipalContext ctx)
     {
@@ -86,11 +86,14 @@ public static class AuthSetup
         var idText = ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
         var stamp = ctx.Principal?.FindFirstValue(Actor.Claims.SecurityStamp);
         var shopText = ctx.Principal?.FindFirstValue(Actor.Claims.Shop);
+        var permsText = ctx.Principal?.FindFirstValue(Actor.Claims.Permissions);
         // Bu aşamada istek henüz bir dükkana bağlı değil (HttpContext.User boş); süzmeyi atlayıp dükkanı kendimiz karşılaştırıyoruz.
         var user = int.TryParse(idText, out var id)
             ? await db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == id)
             : null;
-        if (user is null || !user.IsActive || user.SecurityStamp != stamp || user.ShopId.ToString() != shopText)
+        // Yetkiler çerezde de taşınır; veritabanındakiyle aynı değilse (ör. eski sürümün çerezi) oturum yenilenmeli.
+        if (user is null || !user.IsActive || user.SecurityStamp != stamp || user.ShopId.ToString() != shopText
+            || ((int)user.Permissions).ToString() != permsText)
         {
             ctx.RejectPrincipal();
             await ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);

@@ -24,6 +24,8 @@ public partial class AppDb(DbContextOptions<AppDb> options, ShopContext shop) : 
     public DbSet<DebtPayment> DebtPayments => Set<DebtPayment>();
     public DbSet<CalendarEvent> Events => Set<CalendarEvent>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<CustomerEntry> CustomerEntries => Set<CustomerEntry>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
 
     /// <summary>Tüm modele uygulanan kurallar: belirli bir türdeki her sütun nasıl saklanacak.</summary>
@@ -36,10 +38,12 @@ public partial class AppDb(DbContextOptions<AppDb> options, ShopContext shop) : 
         // Enum'lar sayı yerine ad olarak saklanır: veritabanını açınca "Income" okumak 0'dan anlaşılırdır
         // ve enum'a yeni değer eklemek eski kayıtları bozmaz.
         b.Properties<Role>().HaveConversion<string>();
+        b.Properties<StaffPermissions>().HaveConversion<string>();
         b.Properties<CashType>().HaveConversion<string>();
         b.Properties<PaymentType>().HaveConversion<string>();
         b.Properties<DebtKind>().HaveConversion<string>();
         b.Properties<MovementType>().HaveConversion<string>();
+        b.Properties<CustomerEntryType>().HaveConversion<string>();
     }
 
     protected override void OnModelCreating(ModelBuilder m)
@@ -76,6 +80,13 @@ public partial class AppDb(DbContextOptions<AppDb> options, ShopContext shop) : 
         m.Entity<Debt>().HasOne(x => x.StockMovement).WithMany().HasForeignKey(x => x.StockMovementId).OnDelete(Restrict);
 
         m.Entity<CalendarEvent>().HasIndex(x => x.Date);
+
+        // Veresiye defteri: bakiye = hareketlerin toplamı.
+        m.Entity<CustomerEntry>().HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(Restrict);
+        m.Entity<CustomerEntry>().HasOne(x => x.Sale).WithMany().HasForeignKey(x => x.SaleId).OnDelete(Restrict);
+        m.Entity<CustomerEntry>().HasIndex(x => new { x.CustomerId, x.Date });
+        m.Entity<Sale>().HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(Restrict);
+        m.Entity<CashEntry>().HasOne(x => x.CustomerEntry).WithMany().HasForeignKey(x => x.CustomerEntryId).OnDelete(Restrict);
         m.Entity<AuditLog>().HasIndex(x => x.At);
         m.Entity<PasswordResetToken>().HasIndex(x => x.TokenHash).IsUnique();
         m.Entity<PasswordResetToken>().HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(Restrict);

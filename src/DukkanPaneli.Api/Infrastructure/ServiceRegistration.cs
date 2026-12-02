@@ -5,6 +5,7 @@ using DukkanPaneli.Api.Features.Admin;
 using DukkanPaneli.Api.Features.Auth;
 using DukkanPaneli.Api.Features.Calendar;
 using DukkanPaneli.Api.Features.Catalog;
+using DukkanPaneli.Api.Features.Customers;
 using DukkanPaneli.Api.Features.Dashboard;
 using DukkanPaneli.Api.Features.Finance;
 using DukkanPaneli.Api.Features.History;
@@ -40,6 +41,7 @@ public static class ServiceRegistration
     {
         services.ConfigureHttpJsonOptions(o =>
         {
+            o.SerializerOptions.Converters.Add(new StaffPermissionsJsonConverter()); // enum dönüştürücüsünden önce: bayraklar dizi olarak
             o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
             o.SerializerOptions.Converters.Add(new CleanDecimalConverter());
         });
@@ -55,6 +57,7 @@ public static class ServiceRegistration
         services.AddScoped<SupplierService>();
         services.AddScoped<SaleService>();
         services.AddScoped<CashService>();
+        services.AddScoped<CustomerService>();
         services.AddScoped<DebtService>();
         services.AddScoped<CalendarService>();
         services.AddScoped<DashboardService>();
@@ -74,6 +77,7 @@ public static class ServiceRegistration
         app.MapCatalogEndpoints();
         app.MapSalesEndpoints();
         app.MapFinanceEndpoints();
+        app.MapCustomerEndpoints();
         app.MapCalendarEndpoints();
         app.MapHistoryEndpoints();
         app.MapReportEndpoints();

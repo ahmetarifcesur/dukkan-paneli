@@ -15,6 +15,7 @@ public sealed class CashService(AppDb db)
         c.Sale is { } s ? $"Bu kayıt {Format.SaleNo(s.Number)} numaralı satıştan otomatik oluştu. Değiştirmek için satışı iptal edin veya Geçmiş ekranından geri alın."
         : c.DebtPaymentId is not null ? "Bu kayıt bir borç ödemesi/tahsilatından oluştu. Borç & Alacak ekranından ödemeyi iptal edin."
         : c.StockMovementId is not null ? "Bu kayıt bir stok girişinden oluştu. Geçmiş ekranından stok girişini geri alın."
+        : c.CustomerEntryId is not null ? "Bu kayıt bir veresiye tahsilatından oluştu. Veresiye ekranından tahsilatı iptal edin."
         : null;
 
     public Task<List<CashDto>> ListAsync(DateOnly from) =>
@@ -22,7 +23,7 @@ public sealed class CashService(AppDb db)
             .Where(c => c.Date >= from)
             .OrderByDescending(c => c.Date).ThenByDescending(c => c.Id)
             .Select(c => new CashDto(c.Id, c.Type, c.Amount, c.VatAmount, c.Category, c.Date, c.Note, c.CreatedBy, c.SaleId,
-                c.SaleId != null || c.DebtPaymentId != null || c.StockMovementId != null))
+                c.SaleId != null || c.DebtPaymentId != null || c.StockMovementId != null || c.CustomerEntryId != null))
             .ToListAsync();
 
     public async Task<OpResult> CreateAsync(Actor actor, CashRequest r)

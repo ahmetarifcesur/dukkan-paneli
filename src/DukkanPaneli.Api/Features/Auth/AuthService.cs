@@ -155,6 +155,7 @@ public sealed partial class AuthService(AppDb db, ShopContext shopContext, IPass
             new(ClaimTypes.Role, u.Role.ToString()),
             new(Actor.Claims.SecurityStamp, u.SecurityStamp),
             new(Actor.Claims.Shop, u.ShopId.ToString()),
+            new(Actor.Claims.Permissions, ((int)u.Permissions).ToString()),
         };
         if (u.Email is { } email) claims.Add(new Claim(ClaimTypes.Email, email));
         var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);

@@ -42,6 +42,8 @@ public partial class AppDb
         ShopOwned<DebtPayment>(m);
         ShopOwned<CalendarEvent>(m);
         ShopOwned<AuditLog>(m);
+        ShopOwned<Customer>(m);
+        ShopOwned<CustomerEntry>(m);
 
         // Gözden kaçan bir tür kalmasın: IShopOwned olup burada listelenmeyen her tür model kurulurken hata verir.
         var missing = m.Model.GetEntityTypes()

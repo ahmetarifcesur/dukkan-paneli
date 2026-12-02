@@ -17,6 +17,9 @@ public class Sale : IShopOwned
     /// <summary>Satışı yapan kullanıcı. Ad değişse de çalışan istatistikleri doğru kalsın diye numarasıyla saklanır.</summary>
     public int? CreatedById { get; set; }
     public PaymentType PaymentType { get; set; }
+
+    /// <summary>Veresiye satışta zorunlu: borcun yazıldığı müşteri. Customer alanı fişte görünen addır.</summary>
+    public int? CustomerId { get; set; }
     public string Customer { get; set; } = "";
 
     /// <summary>İndirim öncesi toplam (KDV dahil).</summary>

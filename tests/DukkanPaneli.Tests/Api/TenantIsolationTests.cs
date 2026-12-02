@@ -12,7 +12,7 @@ namespace DukkanPaneli.Tests.Api;
 public class TenantIsolationTests : ApiTestBase
 {
     private sealed record ShopB(HttpClient Http, int Product, int Supplier, int Sale, int CreditSale, int Cash, int Debt, int Payment,
-        int Event, int Staff, int SaleAudit, int DebtAudit);
+        int Event, int Staff, int SaleAudit, int DebtAudit, int Customer, int CustomerPayment);
 
     /// <summary>B dükkanını kurar ve her türden bir kayıt oluşturur. A dükkanı (Http) da kurulur ama boştur.</summary>
     private async Task<ShopB> Setup()
@@ -27,7 +27,8 @@ public class TenantIsolationTests : ApiTestBase
         var supplier = Id(await BPost("/api/suppliers", new { name = "B Toptan", phone = "1" }));
         var product = Id(await BPost("/api/products", new { name = "B-Gizli-Urun", category = "Gizli", unit = "adet", stock = 20, capacity = 50, minStock = 30, cost = 5, price = 9, vatRate = 20, supplierId = supplier }));
         var sale = await BPost("/api/sales", new { paymentType = "Nakit", customer = "B-Musteri", lines = new[] { new { productId = product, quantity = 1m } } });
-        var credit = await BPost("/api/sales", new { paymentType = "Veresiye", customer = "B-Veresiyeci", lines = new[] { new { productId = product, quantity = 1m } } });
+        var veresiyeci = Id(await BPost("/api/customers", new { name = "B-Veresiyeci", phone = "5551234567", openingBalance = 25 }));
+        var credit = await BPost("/api/sales", new { paymentType = "Veresiye", customerId = veresiyeci, lines = new[] { new { productId = product, quantity = 1m } } });
         var cash = Id(await BPost("/api/cash", new { type = "Gider", amount = 77, category = "B-Kira", note = "B-Gizli-Not" }));
         var debt = await BPost("/api/debts", new { kind = "Borc", party = "B-Alacakli", amount = 500 });
         var debtId = Id(debt);
@@ -38,9 +39,11 @@ public class TenantIsolationTests : ApiTestBase
         var ev = (await Ok(b.GetAsync("/api/bootstrap"))).GetProperty("events")[0].GetProperty("id").GetInt32();
         var staff = Id(await BPost("/api/users", new { userName = "bkasa", displayName = "B Kasa", role = "Calisan", password = "b-kasa-sifre" }));
 
+        var customerPayment = Id(await BPost($"/api/customers/{veresiyeci}/payments", new { amount = 5 }));
+
         return new ShopB(b, product, supplier, sale.GetProperty("data").GetProperty("saleId").GetInt32(),
             credit.GetProperty("data").GetProperty("saleId").GetInt32(), cash, debtId, payment, ev, staff,
-            AuditId(sale), AuditId(debt));
+            AuditId(sale), AuditId(debt), veresiyeci, customerPayment);
     }
 
     /// <summary>B'nin ürününün stok, borç ve satış durumu (A'nın denemelerinden sonra aynı kalmalı).</summary>
@@ -49,9 +52,11 @@ public class TenantIsolationTests : ApiTestBase
         var boot = await Ok(b.Http.GetAsync("/api/bootstrap"));
         var sales = await Ok(b.Http.GetAsync("/api/sales"));
         var users = await Ok(b.Http.GetAsync("/api/users"));
+        var customers = await Ok(b.Http.GetAsync("/api/customers"));
+        var statement = await Ok(b.Http.GetAsync($"/api/customers/{b.Customer}/statement"));
         var history = await Ok(b.Http.GetAsync("/api/history"));
         return string.Join("|", boot.GetProperty("products"), boot.GetProperty("suppliers"), boot.GetProperty("cash"),
-            boot.GetProperty("debts"), boot.GetProperty("events"), boot.GetProperty("settings"), sales,
+            boot.GetProperty("debts"), boot.GetProperty("events"), boot.GetProperty("settings"), sales, customers, statement,
             users.EnumerateArray().Select(u => $"{u.GetProperty("id")}:{u.GetProperty("displayName")}:{u.GetProperty("isActive")}:{u.GetProperty("role")}"),
             history.GetProperty("items").GetArrayLength());
     }
@@ -64,6 +69,7 @@ public class TenantIsolationTests : ApiTestBase
         {
             "/api/bootstrap", "/api/notifications", "/api/sales?from=2000-01-01&to=2100-12-31",
             "/api/movements?from=2000-01-01&to=2100-12-31", "/api/history", "/api/users", "/api/reports?from=2000-01-01&to=2100-12-31",
+            "/api/customers", "/api/customers?archived=true",
         }.Select(async url => (await Ok(Get(url))).ToString())));
 
         foreach (var secret in new[] { "B-Gizli-Urun", "B Toptan", "B-Musteri", "B-Veresiyeci", "B-Kira", "B-Gizli-Not", "B-Alacakli", "B-Etkinlik", "bkasa", "Gizli" })
@@ -92,6 +98,7 @@ public class TenantIsolationTests : ApiTestBase
         Assert.Equal(HttpStatusCode.NotFound, (await Get($"/api/sales/{b.Sale}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await Get($"/api/products/{b.Product}/movements")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await Get($"/api/history/{b.SaleAudit}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Get($"/api/customers/{b.Customer}/statement")).StatusCode);
     }
 
     [Fact]
@@ -121,6 +128,12 @@ public class TenantIsolationTests : ApiTestBase
             ("kullanıcı güncelle", () => Put($"/api/users/{b.Staff}", new { displayName = "Ele geçirildi", role = "Sahip", isActive = false, newPassword = "ele-gecirildi" })),
             ("satışı geri al", () => Post($"/api/history/{b.SaleAudit}/undo")),
             ("borcu geri al", () => Post($"/api/history/{b.DebtAudit}/undo")),
+            ("müşteri güncelle", () => Put($"/api/customers/{b.Customer}", new { name = "Ele geçirildi" })),
+            ("müşteri sil", () => Delete($"/api/customers/{b.Customer}")),
+            ("tahsilat al", () => Post($"/api/customers/{b.Customer}/payments", new { amount = 1 })),
+            ("tahsilat sil", () => Delete($"/api/customers/{b.Customer}/payments/{b.CustomerPayment}")),
+            ("düzeltme", () => Post($"/api/customers/{b.Customer}/adjustments", new { amount = 1 })),
+            ("veresiye yaz", () => Post("/api/sales", new { paymentType = "Veresiye", customerId = b.Customer, lines = new[] { new { productId = 1, quantity = 1m } } })),
         };
         foreach (var (name, call) in attempts)
         {

@@ -40,13 +40,14 @@ public class SalesTests : ApiTestBase
         await Register(b, shopName: "Öbür Dükkan", email: "b@test.com");
         var bp = (await Ok(b.PostAsJsonAsync("/api/products", new { name = "Su", category = "", unit = "adet", stock = 5, capacity = 10, minStock = 0, cost = 1, price = 2, vatRate = 20 })))
             .GetProperty("data").GetProperty("id").GetInt32();
-        var first = await Ok(b.PostAsJsonAsync("/api/sales", new { paymentType = "Veresiye", customer = "Ali", lines = new[] { new { productId = bp, quantity = 1m } } }));
+        var ali = await NewCustomer("Ali", client: b);
+        var first = await Ok(b.PostAsJsonAsync("/api/sales", new { paymentType = "Veresiye", customerId = ali, lines = new[] { new { productId = bp, quantity = 1m } } }));
         Assert.Equal("F-000001", first.GetProperty("data").GetProperty("no").GetString());
 
         var bSale = (await Ok(b.GetAsync("/api/sales")))[0];
         Assert.Equal("F-000001", bSale.GetProperty("no").GetString());
-        var debt = (await Ok(b.GetAsync("/api/bootstrap"))).GetProperty("debts")[0];
-        Assert.Equal("F-000001", debt.GetProperty("saleNo").GetString());
+        var line = (await Ok(b.GetAsync($"/api/customers/{ali}/statement"))).GetProperty("lines")[0];
+        Assert.Equal("F-000001", line.GetProperty("saleNo").GetString());
         var mv = (await Ok(b.GetAsync($"/api/products/{bp}/movements"))).GetProperty("movements")[0];
         Assert.Equal("F-000001", mv.GetProperty("saleNo").GetString());
     }

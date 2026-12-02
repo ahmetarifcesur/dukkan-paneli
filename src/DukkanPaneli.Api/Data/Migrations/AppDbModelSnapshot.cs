@@ -138,6 +138,9 @@ namespace DukkanPaneli.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("CustomerEntryId")
+                        .HasColumnType("integer");
+
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
 
@@ -167,6 +170,8 @@ namespace DukkanPaneli.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CustomerEntryId");
+
                     b.HasIndex("Date");
 
                     b.HasIndex("DebtPaymentId");
@@ -178,6 +183,96 @@ namespace DukkanPaneli.Api.Data.Migrations
                     b.HasIndex("StockMovementId");
 
                     b.ToTable("CashEntries");
+                });
+
+            modelBuilder.Entity("DukkanPaneli.Api.Data.Customer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("CreditLimit")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("ShopId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ShopId");
+
+                    b.ToTable("Customers");
+                });
+
+            modelBuilder.Entity("DukkanPaneli.Api.Data.CustomerEntry", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("SaleId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ShopId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SaleId");
+
+                    b.HasIndex("ShopId");
+
+                    b.HasIndex("CustomerId", "Date");
+
+                    b.ToTable("CustomerEntries");
                 });
 
             modelBuilder.Entity("DukkanPaneli.Api.Data.Debt", b =>
@@ -408,6 +503,9 @@ namespace DukkanPaneli.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("integer");
+
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
 
@@ -447,6 +545,8 @@ namespace DukkanPaneli.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CreatedById");
+
+                    b.HasIndex("CustomerId");
 
                     b.HasIndex("Date");
 
@@ -695,6 +795,10 @@ namespace DukkanPaneli.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Permissions")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("Role")
                         .IsRequired()
                         .HasColumnType("text");
@@ -743,6 +847,11 @@ namespace DukkanPaneli.Api.Data.Migrations
 
             modelBuilder.Entity("DukkanPaneli.Api.Data.CashEntry", b =>
                 {
+                    b.HasOne("DukkanPaneli.Api.Data.CustomerEntry", "CustomerEntry")
+                        .WithMany()
+                        .HasForeignKey("CustomerEntryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("DukkanPaneli.Api.Data.DebtPayment", "DebtPayment")
                         .WithMany()
                         .HasForeignKey("DebtPaymentId")
@@ -764,11 +873,46 @@ namespace DukkanPaneli.Api.Data.Migrations
                         .HasForeignKey("StockMovementId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.Navigation("CustomerEntry");
+
                     b.Navigation("DebtPayment");
 
                     b.Navigation("Sale");
 
                     b.Navigation("StockMovement");
+                });
+
+            modelBuilder.Entity("DukkanPaneli.Api.Data.Customer", b =>
+                {
+                    b.HasOne("DukkanPaneli.Api.Data.Shop", null)
+                        .WithMany()
+                        .HasForeignKey("ShopId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DukkanPaneli.Api.Data.CustomerEntry", b =>
+                {
+                    b.HasOne("DukkanPaneli.Api.Data.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DukkanPaneli.Api.Data.Sale", "Sale")
+                        .WithMany()
+                        .HasForeignKey("SaleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DukkanPaneli.Api.Data.Shop", null)
+                        .WithMany()
+                        .HasForeignKey("ShopId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Sale");
                 });
 
             modelBuilder.Entity("DukkanPaneli.Api.Data.Debt", b =>
@@ -842,6 +986,11 @@ namespace DukkanPaneli.Api.Data.Migrations
                     b.HasOne("DukkanPaneli.Api.Data.User", null)
                         .WithMany()
                         .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DukkanPaneli.Api.Data.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("DukkanPaneli.Api.Data.Shop", null)

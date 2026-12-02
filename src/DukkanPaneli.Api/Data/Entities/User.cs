@@ -15,6 +15,9 @@ public class User : IShopOwned
     public Role Role { get; set; }
     public bool IsActive { get; set; } = true;
 
+    /// <summary>Çalışanın ek yetkileri (sahipte anlamı yok: sahip her şeyi yapar). Değişince oturumları kapanır.</summary>
+    public StaffPermissions Permissions { get; set; } = StaffPermissionDefaults.Default;
+
     /// <summary>
     /// Şifre, rol ya da aktiflik değişince yenilenir. Oturum çerezindeki değerle eşleşmeyen
     /// oturumlar her istekte reddedilir (bkz. AuthSetup.ValidateSessionAsync).

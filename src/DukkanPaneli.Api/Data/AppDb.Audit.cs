@@ -185,6 +185,8 @@ public partial class AppDb
         nameof(DebtPayment) => "Ödeme/tahsilat",
         nameof(CalendarEvent) => "Etkinlik",
         nameof(Setting) => "Ayar",
+        nameof(Customer) => "Müşteri",
+        nameof(CustomerEntry) => "Veresiye hareketi",
         var other => other,
     };
 

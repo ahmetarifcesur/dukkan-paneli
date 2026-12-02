@@ -25,7 +25,11 @@ public class CashEntry : IShopOwned
     public int? DebtPaymentId { get; set; }
     public int? StockMovementId { get; set; }
 
+    /// <summary>Veresiye tahsilatından oluştuysa defter hareketi.</summary>
+    public int? CustomerEntryId { get; set; }
+
     [JsonIgnore] public Sale? Sale { get; set; }
     [JsonIgnore] public DebtPayment? DebtPayment { get; set; }
     [JsonIgnore] public StockMovement? StockMovement { get; set; }
+    [JsonIgnore] public CustomerEntry? CustomerEntry { get; set; }
 }

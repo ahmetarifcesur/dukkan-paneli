@@ -72,4 +72,54 @@ public class StaffTests : ApiTestBase
         var staff = await StaffClient();
         Assert.Equal(HttpStatusCode.Forbidden, (await staff.GetAsync("/api/users")).StatusCode);
     }
+
+    private static string[] Perms(JsonElement e) => e.GetProperty("permissions").EnumerateArray().Select(x => x.GetString()!).ToArray();
+
+    [Fact]
+    public async Task Yeni_calisan_varsayilan_yetkilerle_gelir()
+    {
+        await SetupOwner();
+        await StaffClient();
+        Assert.Equal(new[] { "VeresiyeYazar", "TahsilatAlir" }, Perms(await UserRow("kasa")));
+    }
+
+    [Fact]
+    public async Task Yetki_degisince_acik_oturum_kapanir()
+    {
+        await SetupOwner();
+        var staff = await StaffClient();
+        var id = (await UserRow("kasa")).GetProperty("id").GetInt32();
+        await Ok(Put($"/api/users/{id}", new { displayName = "Kasa", role = "Calisan", isActive = true, permissions = new[] { "BakiyeGorur", "SinirAsar" } }));
+        Assert.Equal(new[] { "BakiyeGorur", "SinirAsar" }, Perms(await UserRow("kasa")));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await staff.GetAsync("/api/bootstrap")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Ayni_yetkilerle_kaydetmek_oturumu_kapatmaz()
+    {
+        await SetupOwner();
+        var staff = await StaffClient();
+        var id = (await UserRow("kasa")).GetProperty("id").GetInt32();
+        await Ok(Put($"/api/users/{id}", new { displayName = "Kasa 2", role = "Calisan", isActive = true, permissions = new[] { "VeresiyeYazar", "TahsilatAlir" } }));
+        await Ok(staff.GetAsync("/api/bootstrap"));
+    }
+
+    [Fact]
+    public async Task Bootstrap_me_yetkileri_icerir()
+    {
+        await SetupOwner();
+        var staff = await StaffClient();
+        Assert.Equal(new[] { "VeresiyeYazar", "TahsilatAlir" }, Perms((await Ok(staff.GetAsync("/api/bootstrap"))).GetProperty("me")));
+    }
+
+    [Fact]
+    public async Task Yetkisi_cerezdekinden_farkli_olan_oturum_duser()
+    {
+        // Yetki, oturum açıldıktan sonra damga yenilenmeden değişirse (ör. eski sürümden kalan çerez, migration) eski
+        // yetkiyle devam edilmemeli: oturum kapanır, yeniden girişte doğru yetkiler yüklenir.
+        await SetupOwner();
+        var staff = await StaffClient();
+        await App.Sql("""UPDATE "Users" SET "Permissions" = 'ViewCustomerBalances' WHERE "UserName" = 'kasa'""");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await staff.GetAsync("/api/bootstrap")).StatusCode);
+    }
 }

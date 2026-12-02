@@ -20,10 +20,18 @@ public sealed class SaleService(AppDb db)
         var date = r.Date ?? Clock.Today;
         if (!actor.IsOwner && date != Clock.Today) return OpResult.Fail("Çalışanlar sadece bugünün tarihine satış girebilir.");
         if (date > Clock.Today) return OpResult.Fail("İleri bir tarihe satış girilemez.");
-        var customer = Input.Clean(r.Customer, 60);
         var onCredit = r.PaymentType == PaymentType.OnCredit;
-        if (onCredit && customer.Length == 0) return OpResult.Fail("Veresiye satış için müşteri adı girin.");
-        if (onCredit && r.DueDate is { } due && due < date) return OpResult.Fail("Vade tarihi satış tarihinden önce olamaz.");
+        if (onCredit && !actor.Can(StaffPermissions.CreditSale))
+            return OpResult.Fail("Veresiye satış yetkiniz yok.", StatusCodes.Status403Forbidden);
+        if (onCredit && r.CustomerId is null) return OpResult.Fail("Veresiye satış için müşteri seçin.");
+        Customer? account = null;
+        if (r.CustomerId is int customerId)
+        {
+            // Süzme sayesinde başka dükkanın müşterisi de "bulunamadı" olur.
+            account = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId && !c.IsArchived);
+            if (account is null) return OpResult.NotFound("Müşteri bulunamadı.");
+        }
+        var customer = account?.Name ?? Input.Clean(r.Customer, 60);
 
         // ---- 2. Kalemler: aynı ürün iki kez eklendiyse birleştir ----
         var lines = r.Lines
@@ -36,7 +44,7 @@ public sealed class SaleService(AppDb db)
         var sale = new Sale
         {
             Date = date, CreatedAt = DateTime.UtcNow, CreatedBy = actor.Name, CreatedById = actor.Id,
-            PaymentType = r.PaymentType, Customer = customer, Note = Input.Clean(r.Note, 200),
+            PaymentType = r.PaymentType, CustomerId = account?.Id, Customer = customer, Note = Input.Clean(r.Note, 200),
         };
         decimal vatSum = 0;
         foreach (var (productId, qty, price) in lines)
@@ -66,6 +74,8 @@ public sealed class SaleService(AppDb db)
         // İndirim KDV'yi de orantılı olarak düşürür.
         sale.VatTotal = sale.Gross > 0 ? MoneyMath.Round(vatSum * sale.Total / sale.Gross) : 0;
         sale.CostTotal = MoneyMath.Round(sale.Lines.Sum(l => l.Quantity * l.UnitCost));
+        if (onCredit && await LimitError(actor, account!, sale.Total, r.AllowOverLimit) is { } limitError)
+            return OpResult.Fail(limitError, StatusCodes.Status409Conflict);
         db.Sales.Add(sale);
 
         // ---- 4. Stok düş + hareket yaz ----
@@ -80,12 +90,12 @@ public sealed class SaleService(AppDb db)
             });
         }
 
-        // ---- 5. Para: peşinse gelir, veresiyeyse alacak (nakit esası) ----
+        // ---- 5. Para: peşinse gelir, veresiyeyse müşterinin defterine borç (nakit esası) ----
         if (onCredit)
-            db.Debts.Add(new Debt
+            db.CustomerEntries.Add(new CustomerEntry
             {
-                Kind = DebtKind.Receivable, Party = customer, Amount = sale.Total, Date = date, DueDate = r.DueDate ?? date.AddDays(30),
-                Note = "Veresiye satış", CreatedAt = DateTime.UtcNow, Sale = sale,
+                CustomerId = account!.Id, Type = CustomerEntryType.Sale, Amount = sale.Total, Date = date,
+                Note = $"{sale.Lines.Count} kalem", CreatedAt = DateTime.UtcNow, CreatedBy = actor.Name, Sale = sale,
             });
         else if (sale.Total > 0)
             db.CashEntries.Add(new CashEntry
@@ -110,6 +120,7 @@ public sealed class SaleService(AppDb db)
         var sale = await db.Sales.Include(x => x.Lines).FirstOrDefaultAsync(x => x.Id == id);
         if (sale is null) return OpResult.NotFound("Satış bulunamadı.");
         if (sale.IsCancelled) return OpResult.Fail("Bu satış zaten iptal edilmiş.");
+        // Eski (defter öncesi) veresiye satışlar alacak kaydı olarak duruyor.
         var debt = await db.Debts.Include(d => d.Payments).FirstOrDefaultAsync(d => d.SaleId == id);
         if (debt is { Payments.Count: > 0 })
             return OpResult.Fail("Bu veresiye satışın tahsilatları var. Önce Borç & Alacak ekranından tahsilatları iptal edin.");
@@ -140,6 +151,13 @@ public sealed class SaleService(AppDb db)
             });
         }
         if (debt is not null) db.Debts.Remove(debt);
+        // Defterdeki veresiye: silmek yerine ters kayıt; döküm geçmişi bozulmaz. Ödemeler hesaba yapıldığı için iptale engel değil.
+        if (sale.PaymentType == PaymentType.OnCredit && sale.CustomerId is int cid)
+            db.CustomerEntries.Add(new CustomerEntry
+            {
+                CustomerId = cid, Type = CustomerEntryType.SaleCancel, Amount = -sale.Total, Date = today,
+                Note = reason.Length > 0 ? reason : "Satış iptali", CreatedAt = DateTime.UtcNow, CreatedBy = actor.Name, SaleId = sale.Id,
+            });
 
         sale.IsCancelled = true;
         sale.CancelledAt = DateTime.UtcNow;
@@ -173,4 +191,23 @@ public sealed class SaleService(AppDb db)
         (await db.Database.SqlQuery<int>(
             $"""UPDATE "Shops" SET "LastSaleNumber" = "LastSaleNumber" + 1 WHERE "Id" = {db.ShopId} RETURNING "LastSaleNumber" AS "Value" """)
             .ToListAsync()).Single();
+
+    /// <summary>
+    /// Borç sınırı kontrolü: yeni bakiye sınırı aşıyorsa yalnız "yine de sat" onayıyla ve yetkiyle geçer.
+    /// Sınırı tam dolduran satış geçer.
+    /// </summary>
+    private async Task<string?> LimitError(Actor actor, Customer c, decimal total, bool allowOverLimit)
+    {
+        if (c.CreditLimit is not { } limit) return null;
+        var balance = await db.CustomerEntries.Where(e => e.CustomerId == c.Id).SumAsync(e => (decimal?)e.Amount) ?? 0;
+        var after = balance + total;
+        if (after <= limit) return null;
+        var canExceed = actor.Can(StaffPermissions.ExceedCreditLimit);
+        if (allowOverLimit && canExceed) return null;
+        // Bakiyeyi görme yetkisi yoksa tutar söylenmez: mesajdan müşterinin borcu öğrenilemesin.
+        var message = actor.Can(StaffPermissions.ViewCustomerBalances)
+            ? $"Bu satışla {c.Name} adlı müşterinin borcu {Format.Money(after)} olur; sınır {Format.Money(limit)}."
+            : $"Bu satış {c.Name} adlı müşterinin borç sınırını aşıyor.";
+        return message + (canExceed ? "" : " Dükkan sahibine danışın.");
+    }
 }

@@ -39,7 +39,7 @@ public sealed class UserService(AppDb db, IPasswordHasher<User> hasher)
         }
 
         return users.Select(u => new UserDto(u.Id, u.UserName, u.DisplayName, u.Role, u.IsActive, u.CreatedAt, u.LastLoginAt,
-                Stats(u.Id, today), Stats(u.Id, monthStart), lastSaleAt.TryGetValue(u.Id, out var at) ? at : null))
+                Stats(u.Id, today), Stats(u.Id, monthStart), lastSaleAt.TryGetValue(u.Id, out var at) ? at : null, u.Permissions))
             .ToList();
     }
 
@@ -55,6 +55,7 @@ public sealed class UserService(AppDb db, IPasswordHasher<User> hasher)
             UserName = userName,
             DisplayName = Input.CleanOr(req.DisplayName, 60, userName),
             Role = req.Role,
+            Permissions = req.Permissions ?? StaffPermissionDefaults.Default,
             CreatedAt = DateTime.UtcNow,
         };
         user.PasswordHash = hasher.HashPassword(user, req.Password!);
@@ -115,9 +116,12 @@ public sealed class UserService(AppDb db, IPasswordHasher<User> hasher)
         }
 
         // Yetkiyi etkileyen bir değişiklik varsa kullanıcının açık oturumlarını kapat.
-        if (user.Role != req.Role || user.IsActive != req.IsActive || resetPassword)
+        var permissions = req.Permissions ?? user.Permissions;
+        if (permissions != user.Permissions) changes.Add("yetkiler değişti");
+        if (user.Role != req.Role || user.IsActive != req.IsActive || resetPassword || permissions != user.Permissions)
             user.SecurityStamp = User.NewStamp();
         user.Role = req.Role;
+        user.Permissions = permissions;
         user.IsActive = req.IsActive;
 
         var log = await db.SaveAuditedAsync(actor, "user.update",

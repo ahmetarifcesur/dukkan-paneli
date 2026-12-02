@@ -50,8 +50,8 @@ public sealed class SaleServiceTests : IDisposable
         return p;
     }
 
-    private static SaleRequest Request(int productId, decimal qty, decimal? discount = null, PaymentType pay = PaymentType.Cash, string? customer = null, DateOnly? date = null) =>
-        new(date, pay, customer, null, discount, null, [new SaleLineRequest(productId, qty, null)]);
+    private static SaleRequest Request(int productId, decimal qty, decimal? discount = null, PaymentType pay = PaymentType.Cash, int? customerId = null, DateOnly? date = null) =>
+        new(date, pay, customerId, null, discount, null, [new SaleLineRequest(productId, qty, null)]);
 
     [Fact]
     public async Task Indirim_kdvyi_orantili_dusurur()
@@ -81,15 +81,21 @@ public sealed class SaleServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Veresiyede_gelir_yerine_alacak_olusur()
+    public async Task Veresiyede_gelir_yerine_musteri_borcu_olusur()
     {
         var p = await AddProduct();
-        await _sales.CreateAsync(Owner, Request(p.Id, 1, pay: PaymentType.OnCredit, customer: "Ayşe"));
+        var c = new Customer { Name = "Ayşe", CreatedAt = DateTime.UtcNow };
+        _db.Customers.Add(c);
+        await _db.SaveChangesAsync();
+        var r = await _sales.CreateAsync(Owner, Request(p.Id, 1, pay: PaymentType.OnCredit, customerId: c.Id));
 
+        Assert.True(r.Succeeded, r.Error);
         Assert.Empty(await _db.CashEntries.ToListAsync());
-        var debt = await _db.Debts.SingleAsync();
-        Assert.Equal(DebtKind.Receivable, debt.Kind);
-        Assert.Equal("Ayşe", debt.Party);
+        Assert.Empty(await _db.Debts.ToListAsync());
+        var entry = await _db.CustomerEntries.SingleAsync();
+        Assert.Equal(CustomerEntryType.Sale, entry.Type);
+        Assert.Equal(100m, entry.Amount);
+        Assert.Equal("Ayşe", (await _db.Sales.SingleAsync()).Customer); // fişte görünen ad
     }
 
     [Fact]

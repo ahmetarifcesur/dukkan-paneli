@@ -14,11 +14,13 @@ public sealed class DemoDataService(AppDb db)
     {
         await using var tx = await db.Database.BeginTransactionAsync();
         await db.CashEntries.ExecuteDeleteAsync();
+        await db.CustomerEntries.ExecuteDeleteAsync();
         await db.DebtPayments.ExecuteDeleteAsync();
         await db.Debts.ExecuteDeleteAsync();
         await db.StockMovements.ExecuteDeleteAsync();
         await db.SaleLines.ExecuteDeleteAsync();
         await db.Sales.ExecuteDeleteAsync();
+        await db.Customers.ExecuteDeleteAsync();
         await db.Products.ExecuteDeleteAsync();
         await db.Suppliers.ExecuteDeleteAsync();
         await db.Events.ExecuteDeleteAsync();
@@ -49,7 +51,33 @@ public sealed class DemoDataService(AppDb db)
             new Supplier { Name = "Yıldız İçecek Dağıtım", Phone = "0541 456 78 90", Note = "Minimum sipariş 2.000 ₺" },
         };
         db.Suppliers.AddRange(sups);
+
+        // Veresiye defteri: biri sınırı aşmış, biri uzun süredir ödemiyor, biri telefonsuz.
+        var mehmet = new Customer { Name = "Mehmet Bey", Phone = "0532 111 22 33", CreditLimit = 3000, CreatedAt = DateTime.UtcNow };
+        var ayse = new Customer { Name = "Ayşe Hanım", Phone = "0533 222 33 44", CreditLimit = 2000, CreatedAt = DateTime.UtcNow };
+        var kafe = new Customer { Name = "Kafe Liman", Phone = "0452 555 66 77", Note = "Toptan fındık alıyor", CreatedAt = DateTime.UtcNow };
+        var hasan = new Customer { Name = "Hasan Usta", Phone = "0541 333 44 55", CreditLimit = 1000, Note = "Ay sonu öder", CreatedAt = DateTime.UtcNow };
+        var fatma = new Customer { Name = "Fatma Teyze", Note = "Telefonu yok, kızı Elif'e haber verilir", CreatedAt = DateTime.UtcNow };
+        var selim = new Customer { Name = "Selim (kasap)", Phone = "0505 444 55 66", CreditLimit = 1500, CreatedAt = DateTime.UtcNow };
+        db.Customers.AddRange(mehmet, ayse, kafe, hasan, fatma, selim);
+        var creditCustomers = new[] { mehmet, ayse, fatma, selim };
         await db.SaveChangesAsync();
+
+        void Entry(Customer c, CustomerEntryType type, decimal amount, DateOnly d, string note, Sale? sale = null) =>
+            db.CustomerEntries.Add(new CustomerEntry { CustomerId = c.Id, Type = type, Amount = amount, Date = d, Note = note, CreatedAt = At(d, 12), CreatedBy = by, Sale = sale });
+        void Collect(Customer c, decimal amount, DateOnly d)
+        {
+            var e = new CustomerEntry { CustomerId = c.Id, Type = CustomerEntryType.Payment, Amount = -amount, Date = d, Note = "", CreatedAt = At(d, 17), CreatedBy = by };
+            db.CustomerEntries.Add(e);
+            db.CashEntries.Add(new CashEntry { Type = CashType.Income, Amount = amount, Category = "Tahsilat", Date = d, Note = $"{c.Name} — veresiye tahsilatı", CreatedAt = e.CreatedAt, CreatedBy = by, CustomerEntry = e });
+        }
+        Entry(ayse, CustomerEntryType.Opening, 850, today.AddDays(-40), "Devir (kâğıt defterden)");
+        Entry(kafe, CustomerEntryType.Opening, 5600, today.AddDays(-10), "Toptan fındık satışı");
+        Entry(hasan, CustomerEntryType.Opening, 1400, today.AddDays(-50), "Devir (kâğıt defterden)");
+        Entry(fatma, CustomerEntryType.Opening, 320, today.AddDays(-20), "Devir (kâğıt defterden)");
+        Collect(ayse, 400, today.AddDays(-5));
+        Collect(mehmet, 500, today.AddDays(-3));
+        Collect(kafe, 2000, today.AddDays(-2));
 
         var defs = new (string Name, string Cat, string Unit, decimal Cap, decimal Min, decimal Cost, decimal Price, decimal Vat, int Sup)[]
         {
@@ -98,13 +126,16 @@ public sealed class DemoDataService(AppDb db)
             {
                 var picks = products.Where(p => p.Stock >= 1).OrderBy(_ => rnd.Next()).Take(Between(1, 3)).ToList();
                 if (picks.Count == 0) break;
-                var credit = day == today.AddDays(-8) && n == 0;
+                // Her üç günde bir, günün ilk satışı veresiye (müşteriler sırayla).
+                var credit = n == 0 && day.DayNumber % 3 == 0;
+                var creditCustomer = creditCustomers[day.DayNumber % creditCustomers.Length];
                 var sale = new Sale
                 {
                     Number = ++saleNo,
                     Date = day, CreatedAt = At(day, Between(9, 19)), CreatedBy = by, CreatedById = actor.Id,
                     PaymentType = credit ? PaymentType.OnCredit : rnd.NextDouble() < 0.65 ? PaymentType.Cash : PaymentType.Card,
-                    Customer = credit ? "Mehmet Bey" : customers[Between(0, customers.Length - 1)],
+                    CustomerId = credit ? creditCustomer.Id : null,
+                    Customer = credit ? creditCustomer.Name : customers[Between(0, customers.Length - 1)],
                 };
                 decimal vat = 0;
                 foreach (var p in picks)
@@ -124,7 +155,7 @@ public sealed class DemoDataService(AppDb db)
                 sale.CostTotal = MoneyMath.Round(sale.Lines.Sum(l => l.Quantity * l.UnitCost));
                 db.Sales.Add(sale);
                 if (credit)
-                    db.Debts.Add(new Debt { Kind = DebtKind.Receivable, Party = sale.Customer, Amount = sale.Total, Date = day, DueDate = day.AddDays(30), Note = "Veresiye satış", CreatedAt = sale.CreatedAt, Sale = sale });
+                    Entry(creditCustomer, CustomerEntryType.Sale, sale.Total, day, $"{sale.Lines.Count} kalem", sale);
                 else
                     db.CashEntries.Add(new CashEntry { Type = CashType.Income, Amount = sale.Total, VatAmount = sale.VatTotal, Category = "Satış", Date = day, Note = $"{sale.Lines.Count} kalem · {(sale.PaymentType == PaymentType.Cash ? "Nakit" : "Kart")}", CreatedAt = sale.CreatedAt, CreatedBy = by, Sale = sale });
             }
@@ -155,8 +186,6 @@ public sealed class DemoDataService(AppDb db)
             new Debt { Kind = DebtKind.Payable, Party = sups[1].Name, SupplierId = sups[1].Id, Amount = 18500, OpeningPaid = 6000, Date = today.AddDays(-25), DueDate = today.AddDays(5), Note = "Fındık alımı (vadeli)", CreatedAt = now },
             new Debt { Kind = DebtKind.Payable, Party = sups[0].Name, SupplierId = sups[0].Id, Amount = 7400, Date = today.AddDays(-40), DueDate = today.AddDays(-3), Note = "Geçen ayki mal alımı", CreatedAt = now },
             new Debt { Kind = DebtKind.Payable, Party = "Esnaf kredisi (banka)", Amount = 60000, OpeningPaid = 35000, Date = today.AddDays(-200), DueDate = today.AddDays(18), Note = "Aylık taksit", CreatedAt = now },
-            new Debt { Kind = DebtKind.Receivable, Party = "Ayşe Hanım", Amount = 1250, OpeningPaid = 400, Date = today.AddDays(-15), DueDate = today.AddDays(2), CreatedAt = now },
-            new Debt { Kind = DebtKind.Receivable, Party = "Kafe Liman", Amount = 5600, Date = today.AddDays(-10), DueDate = today.AddDays(12), Note = "Toptan fındık satışı", CreatedAt = now },
             new Debt { Kind = DebtKind.Payable, Party = sups[2].Name, SupplierId = sups[2].Id, Amount = 3200, OpeningPaid = 3200, Date = today.AddDays(-60), DueDate = today.AddDays(-30), Note = "Kutu alımı", CreatedAt = now });
 
         var nextMonth = new DateOnly(today.Year, today.Month, 1).AddMonths(1);

@@ -97,6 +97,13 @@ public abstract class ApiTestBase : IDisposable
         return staff;
     }
 
+    /// <summary>Veresiye müşterisi açar ve numarasını döndürür.</summary>
+    protected async Task<int> NewCustomer(string name, string? phone = null, decimal? limit = null, decimal? opening = null, HttpClient? client = null)
+    {
+        var r = await Ok((client ?? Http).PostAsJsonAsync("/api/customers", new { name, phone, creditLimit = limit, openingBalance = opening }));
+        return r.GetProperty("data").GetProperty("id").GetInt32();
+    }
+
     protected async Task<int> NewProduct(string name = "Çay", decimal stock = 10, decimal capacity = 50, decimal price = 100, decimal cost = 60)
     {
         var r = await Ok(Post("/api/products", new { name, category = "İçecek", unit = "adet", stock, capacity, minStock = 2, cost, price, vatRate = 20 }));
@@ -104,9 +111,9 @@ public abstract class ApiTestBase : IDisposable
     }
 
     /// <summary>Tek kalemli satış yapar ve geçmiş kaydının (audit) numarasını döndürür.</summary>
-    protected async Task<int> Sell(int productId, decimal qty, string pay = "Nakit", string? customer = null)
+    protected async Task<int> Sell(int productId, decimal qty, string pay = "Nakit", int? customerId = null, bool allowOverLimit = false)
     {
-        var r = await Ok(Post("/api/sales", new { paymentType = pay, customer, lines = new[] { new { productId, quantity = qty } } }));
+        var r = await Ok(Post("/api/sales", new { paymentType = pay, customerId, allowOverLimit, lines = new[] { new { productId, quantity = qty } } }));
         return r.GetProperty("auditId").GetInt32();
     }
 
