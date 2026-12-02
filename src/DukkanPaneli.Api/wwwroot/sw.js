@@ -1,7 +1,7 @@
 // Dükkan Paneli service worker: uygulama kabuğunu önbelleğe alır (bağlantı kesilse de açılır)
 // ve bildirime tıklanınca ilgili ekranı açar. API yanıtları asla önbelleğe alınmaz.
-const CACHE = 'dukkan-shell-v9';
-const SHELL = ['/', '/index.html', '/style.css', '/js/core.js', '/js/views-ops.js', '/js/views-admin.js', '/js/forms.js', '/js/main.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'dukkan-shell-v10';
+const SHELL = ['/', '/index.html', '/style.css', '/js/core.js', '/js/views-ops.js', '/js/views-admin.js', '/js/views-customers.js', '/js/forms.js', '/js/main.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

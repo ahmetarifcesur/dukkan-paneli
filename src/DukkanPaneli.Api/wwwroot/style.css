@@ -468,3 +468,9 @@ dialog.wide { width: min(900px, calc(100vw - 32px)); }
 .plan-banner.danger { border-left-color: var(--red); background: var(--red-soft); }
 .shop-code { display: inline-block; font-size: 16px; font-weight: 700; padding: 4px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); user-select: all; }
 .btn-row.nowrap { flex-wrap: nowrap; justify-content: flex-end; }
+
+/* ---------- Veresiye defteri ---------- */
+tr.warn-row td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
+.statement h3 { margin: 0 0 2px; }
+.statement table tfoot td { border-top: 2px solid var(--border); }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }

@@ -20,7 +20,8 @@ function renderDashboard() {
     kpi(`Geçen ayki kazanç <small>(${monthLabel(lm)})</small>`, money(last.net), `Gelir ${shortMoney(last.gelir)} · Gider ${shortMoney(last.gider)} ${deltaHTML(pct(last.net, prev.net))}`, signCls(last.net)),
     kpi('Bugünkü satış', money(sumBy(todaySales, c => c.amount)), `${todaySales.length} peşin satış · <a href="#satislar">fişler</a>`),
     kpi('Ödenecek borçlar', money(sumBy(borcList, d => d.remaining)), `${borcList.length} açık · ${borcList.filter(isOverdue).length} gecikmiş`, borcList.length ? 'neg' : ''),
-    kpi('Tahsil edilecek alacaklar', money(sumBy(alacakList, d => d.remaining)), `${alacakList.length} açık · ${alacakList.filter(isOverdue).length} gecikmiş`),
+    kpi('Tahsil edilecek alacaklar', money(sumBy(alacakList, d => d.remaining) + (state.customerReceivables || 0)),
+      `Veresiye ${money(state.customerReceivables || 0)} · <a href="#veresiye">defter</a>${alacakList.length ? ` · ${alacakList.length} diğer alacak` : ''}`),
     kpi('Stok değeri (maliyet)', money(stockValue), `Ortalama doluluk %${Math.round(fill)} · ${low.length} kritik ürün`),
   ].join('');
 
@@ -200,15 +201,28 @@ function cartHTML() {
       <div class="row total"><span>Toplam</span><span class="num">${money(t.total)}</span></div>
     </div>
     <div class="pay-opts" role="group" aria-label="Ödeme türü">${Object.keys(PAY_TR).map(k => `<button class="${pay === k ? 'on' : ''}" data-action="pos-pay" data-pay="${k}">${PAY_TR[k]}</button>`).join('')}</div>
-    ${pay === 'Veresiye' ? `<div class="form-grid tight">
-        <label class="field"><span>Müşteri adı</span><input id="pos-customer" value="${esc(ui.posCustomer)}" maxlength="60"></label>
-        <label class="field"><span>Vade</span><input type="date" id="pos-due" value="${esc(ui.posDue || toISO(addDays(new Date(), 30)))}"></label></div>`
+    ${pay === 'Veresiye' ? posCreditHTML(t.total)
       : `<label class="field"><span>Müşteri (isteğe bağlı)</span><input id="pos-customer" value="${esc(ui.posCustomer)}" maxlength="60"></label>`}
     ${owner ? `<label class="field" style="margin-top:8px"><span>Satış tarihi</span><input type="date" id="pos-date" value="${esc(ui.posDate || todayISO())}" max="${todayISO()}"></label>` : ''}
     <p class="form-error" id="pos-error" hidden></p>
     <button class="btn primary block" data-action="pos-complete" ${!t.lines.length || short ? 'disabled' : ''} style="margin-top:12px">Satışı tamamla · ${money(t.total)}</button>`;
 }
 const refreshCart = () => { const el = $('#pos-cart'); if (el) el.innerHTML = cartHTML(); };
+
+/** Veresiye seçilince: kayıtlı müşteri seçimi (yazdıkça liste), bakiyesi ve bu satıştan sonraki bakiyesi. */
+function posCreditHTML(total) {
+  if (!can(PERM.credit)) return '<p class="form-error">Veresiye satış yetkiniz yok. Dükkan sahibine danışın.</p>';
+  if (!ui.customers) { loadCustomers().then(refreshCart).catch(() => {}); return '<p class="muted">Müşteriler yükleniyor…</p>'; }
+  const c = customerById(ui.posCustomerId);
+  const info = !c ? '<small class="muted">Listeden seçin ya da yeni müşteri ekleyin.</small>'
+    : c.balance == null ? (c.creditLimit != null ? `<small class="muted">Borç sınırı ${money(c.creditLimit)}</small>` : '')
+    : `<small>Borcu ${money(c.balance)} → bu satışla <b class="${c.creditLimit != null && c.balance + total > c.creditLimit ? 'warn-text' : ''}">${money(c.balance + total)}</b>${c.creditLimit != null ? ` · sınır ${money(c.creditLimit)}` : ''}</small>`;
+  return `<div class="form-grid tight">
+      <label class="field full"><span>Müşteri</span><input id="pos-cust" list="dl_pos_cust" value="${esc(c?.name || ui.posCustomer)}" maxlength="60" placeholder="Ad yazın…" autocomplete="off">
+        <datalist id="dl_pos_cust">${ui.customers.map(x => `<option value="${esc(x.name)}"></option>`).join('')}</datalist>${info}</label>
+    </div>
+    <button class="btn sm" data-action="pos-new-customer" style="margin-top:6px">+ Yeni müşteri</button>`;
+}
 
 async function completeSale(btn) {
   const t = cartTotals();
@@ -221,19 +235,25 @@ async function completeSale(btn) {
       date: owner && ui.posDate ? ui.posDate : null,
       paymentType: ui.posPay,
       customer: ui.posCustomer,
-      dueDate: ui.posPay === 'Veresiye' ? (ui.posDue || toISO(addDays(new Date(), 30))) : null,
+      customerId: ui.posPay === 'Veresiye' ? ui.posCustomerId : null,
+      allowOverLimit: !!ui.posAllowOverLimit,
       discount: t.discount,
       lines: t.lines.map(l => ({ productId: l.productId, quantity: l.qty, unitPrice: owner ? l.price : null })),
     });
     ui.cart = []; saveCart();
-    Object.assign(ui, { posCustomer: '', posDue: '', posDiscount: '', posPay: 'Nakit', posDate: '' });
+    Object.assign(ui, { posCustomer: '', posCustomerId: null, posAllowOverLimit: false, posDiscount: '', posPay: 'Nakit', posDate: '', customers: null });
     await reload();
     render();
     toast(res.summary, 'ok', res.auditId);
     showReceipt(res.data.saleId);
   } catch (e) {
+    ui.posAllowOverLimit = false;
     if (e.status === 401) return;
-    err.textContent = e.message; err.hidden = false; btn.disabled = false;
+    btn.disabled = false;
+    // Borç sınırı aşılıyor: yetkisi olan onaylayıp yeniden gönderebilir.
+    if (e.status === 409 && ui.posPay === 'Veresiye' && can(PERM.overLimit))
+      return confirmDialog(`${e.message} Yine de satılsın mı?`, async () => { ui.posAllowOverLimit = true; await completeSale(btn); }, 'Yine de sat');
+    err.textContent = e.message; err.hidden = false;
   }
 }
 

@@ -220,7 +220,16 @@ function eventForm(ev, date) {
   });
 }
 
+/** Çalışan yetki kutucukları (sahip her şeyi yapar; kutucuklar yalnız çalışan rolünde görünür). */
+const PERM_FIELDS = [
+  ['VeresiyeYazar', 'Veresiye yazabilir'],
+  ['TahsilatAlir', 'Tahsilat alabilir'],
+  ['BakiyeGorur', 'Müşterilerin borcunu ve dökümünü görebilir'],
+  ['SinirAsar', 'Sınırı aşan müşteriye veresiye verebilir'],
+];
+
 function userForm(u) {
+  const perms = u?.permissions ?? ['VeresiyeYazar', 'TahsilatAlir'];
   openForm({
     title: u ? `Kullanıcı: ${u.userName}` : 'Yeni kullanıcı',
     fields: [
@@ -229,11 +238,14 @@ function userForm(u) {
       { name: 'role', label: 'Rol', type: 'select', options: [{ value: 'Calisan', label: 'Çalışan' }, { value: 'Sahip', label: 'Sahip (tam yetki)' }], value: u?.role || 'Calisan' },
       u ? { name: 'isActive', label: 'Hesap aktif', type: 'checkbox', value: u.isActive } : null,
       { name: 'password', label: u ? 'Yeni şifre (değiştirmek için)' : 'Şifre', type: 'password', value: '', autocomplete: 'new-password', hint: 'En az 8 karakter' },
+      ...PERM_FIELDS.map(([perm, label]) => ({ name: 'perm_' + perm, label, type: 'checkbox', value: perms.includes(perm) })),
     ].filter(Boolean),
+    onChange: form => PERM_FIELDS.forEach(([perm]) => { form.elements['perm_' + perm].closest('label').hidden = form.elements.role.value !== 'Calisan'; }),
     onSubmit: async v => {
       if (!u && (v.password || '').length < 8) return 'Şifre en az 8 karakter olmalı.';
-      if (u) await mutate('PUT', `/api/users/${u.id}`, { displayName: v.displayName, role: v.role, isActive: v.isActive, newPassword: v.password || null });
-      else await mutate('POST', '/api/users', { userName: v.userName, displayName: v.displayName, role: v.role, password: v.password });
+      const permissions = PERM_FIELDS.map(([perm]) => perm).filter(perm => v['perm_' + perm]);
+      if (u) await mutate('PUT', `/api/users/${u.id}`, { displayName: v.displayName, role: v.role, isActive: v.isActive, newPassword: v.password || null, permissions });
+      else await mutate('POST', '/api/users', { userName: v.userName, displayName: v.displayName, role: v.role, password: v.password, permissions });
     },
   });
 }

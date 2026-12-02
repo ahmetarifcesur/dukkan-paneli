@@ -100,6 +100,8 @@ let currentView = null;
 let session = null;
 const isOwner = () => state?.me?.role === 'Sahip';
 const isPlatformAdmin = () => !!session?.isPlatformAdmin;
+/** Çalışan yetkisi: sahip her şeyi yapar; çalışan yalnız kendisine verilenleri (bkz. StaffPermissions). */
+const can = perm => isOwner() || (state?.me?.permissions || []).includes(perm);
 
 async function reload() {
   // Sunucu varsayılan olarak son 12 ayın gelir-giderini gönderir; daha eski bir dönem açıldıysa (ui.cashFrom) onu da ister.
@@ -115,7 +117,8 @@ const ui = {
   prodQuery: '', prodLowOnly: false,
   debtTab: 'Borc', debtShowClosed: false,
   calMonth: monthOf(todayISO()), calSelected: todayISO(),
-  cart: store.get(CART_KEY, []), posQuery: '', posCat: '', posPay: 'Nakit', posCustomer: '', posDue: '', posDiscount: '', posNote: '', posDate: '',
+  cart: store.get(CART_KEY, []), posQuery: '', posCat: '', posPay: 'Nakit', posCustomer: '', posCustomerId: null, posDiscount: '', posNote: '', posDate: '',
+  customers: null, custQuery: '', statement: null,
   movType: '',
   cashFrom: '', // eldeki gelir-gider penceresinin genişletildiği en eski tarih (boşsa sunucu varsayılanı)
   hist: { from: '', to: '', user: '', q: '', page: 1, open: {} },
@@ -213,6 +216,7 @@ const VIEWS = {
   dashboard: { title: 'Genel Bakış', owner: true, render: () => renderDashboard() },
   satis: { title: 'Satış', render: () => renderPos() },
   satislar: { title: 'Satışlar & Fişler', render: () => renderSales() },
+  veresiye: { title: 'Veresiye Defteri', render: () => renderCustomers() },
   finans: { title: 'Gelir & Gider', owner: true, render: () => renderFinance() },
   urunler: { title: 'Ürünler & Stok', render: () => renderProducts() },
   hareketler: { title: 'Stok Hareketleri', render: () => renderMovements() },

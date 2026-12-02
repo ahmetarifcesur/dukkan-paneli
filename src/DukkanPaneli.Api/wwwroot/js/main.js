@@ -215,6 +215,21 @@ const actions = {
 
   // Ayarlar
   'add-user': () => userForm(),
+  'add-customer': () => customerForm(),
+  'edit-customer': ds => { const c = customerById(ds.id); if (c) customerForm(c); },
+  'delete-customer': ds => confirmDialog('Müşteri silinsin mi? Geçmiş hareketi varsa silinmez, arşivlenir (döküm korunur). Borcu varsa önce hesabı kapatın.', async () => {
+    await mutate('DELETE', `/api/customers/${ds.id}`);
+    $('#modal').close();
+  }),
+  'cust-pay': ds => { const c = customerById(ds.id) || (ui.statement?.customer.id === Number(ds.id) ? ui.statement.customer : null); if (c) paymentForm(c); },
+  'cust-statement': ds => showStatement(Number(ds.id)),
+  'cust-adjust': ds => { const c = ui.statement?.customer; if (c && c.id === Number(ds.id)) adjustForm(c); },
+  'cust-pay-delete': ds => confirmDialog('Bu tahsilat iptal edilsin mi? Kasadaki gelir kaydı da silinir.', async () => {
+    await mutate('DELETE', `/api/customers/${ds.customer}/payments/${ds.id}`);
+    showStatement(Number(ds.customer));
+  }, 'İptal et'),
+  'print-statement': () => { if (ui.statement) printHTML(`<div class="print-report">${statementHTML(ui.statement)}</div>`); },
+  'pos-new-customer': () => customerForm(),
   'edit-user': ds => { const u = (ui.users || []).find(x => x.id === Number(ds.id)); if (u) userForm(u); },
   'reset-demo': () => confirmDialog('Mevcut tüm işletme verileri silinip örnek veriler yüklensin mi? Bu işlem geri alınamaz.', () => mutate('POST', '/api/admin/demo'), 'Yükle'),
   'clear-all': () => confirmDialog("TÜM işletme verileri kalıcı olarak silinsin mi? Bu işlem geri alınamaz; önce Excel'e aktarmanız önerilir.", () => mutate('POST', '/api/admin/clear')),
@@ -237,6 +252,17 @@ document.addEventListener('input', e => {
   if (t.id === 'prod-search') { ui.prodQuery = t.value; $('#prod-table').innerHTML = productTable(); }
   if (t.id === 'pos-search') { ui.posQuery = t.value; $('#pos-grid').innerHTML = posGrid(); }
   if (t.id === 'pos-customer') ui.posCustomer = t.value;
+  if (t.id === 'cust-search') {
+    ui.custQuery = t.value;
+    const q = t.value.toLocaleLowerCase('tr');
+    const rows = (ui.customers || []).filter(c => c.name.toLocaleLowerCase('tr').includes(q) || c.phone.includes(q));
+    $('#cust-table').innerHTML = customerTable(rows, can(PERM.balances));
+  }
+  if (t.id === 'pos-cust') {
+    ui.posCustomer = t.value;
+    const match = (ui.customers || []).find(c => c.name.toLocaleLowerCase('tr') === t.value.trim().toLocaleLowerCase('tr'));
+    if ((match?.id ?? null) !== ui.posCustomerId) { ui.posCustomerId = match?.id ?? null; refreshCart(); $('#pos-cust')?.focus(); }
+  }
   if (t.id === 'hist-q') { clearTimeout(histTimer); histTimer = setTimeout(() => { ui.hist.q = t.value.trim(); ui.hist.page = 1; render(); }, 400); }
 });
 document.addEventListener('change', e => {
@@ -268,7 +294,6 @@ document.addEventListener('change', e => {
     refreshCart();
   }
   if (t.id === 'pos-discount') { ui.posDiscount = val; refreshCart(); }
-  if (t.id === 'pos-due') ui.posDue = val;
   if (t.id === 'pos-date') ui.posDate = val;
 });
 
